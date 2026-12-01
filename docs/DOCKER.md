@@ -10,16 +10,16 @@ Music MP3 API 提供官方容器镜像，内置 **Python 3.12 + ffmpeg（libmp3l
 | Docker Hub | `joe1280/music-mp3-api`（<https://hub.docker.com/r/joe1280/music-mp3-api>） |
 | 阿里云 ACR（华南3·广州，国内加速） | `crpi-wv2uaegt8g2y0g3c.cn-guangzhou.personal.cr.aliyuncs.com/joeloveqt-project/music-mp3-api` |
 
-标签：`latest`（main 分支）、`1.2.0`（与 `app/__init__.py` 版本一致）、`sha-<短提交>`、以及打 `v*` tag 时的版本标签。CI 同时构建 **linux/amd64** 与 **linux/arm64** 两种架构，`docker pull` 会自动选匹配本机的镜像；另有 `1.2.0-arm64` 为 ARM64 单架构镜像（在 ARM64 服务器上原生构建，GHCR 与 Docker Hub 均有）。
+标签：`latest`（main 分支）、`1.3.0`（与 `app/__init__.py` 版本一致）、`sha-<短提交>`、以及打 `v*` tag 时的版本标签。CI 同时构建 **linux/amd64** 与 **linux/arm64** 两种架构，`docker pull` 会自动选匹配本机的镜像；另有 `1.3.0-arm64` 为 ARM64 单架构镜像（在 ARM64 服务器上原生构建，GHCR 与 Docker Hub 均有）。
 
-三处仓库由**同一条 CI 流水线**以 `provenance: false` 构建并推送，manifest list 与 amd64 / arm64 子镜像的 digest 完全相同（`1.2.0` 当前为 `sha256:9ff84ed198b…`），是同一份镜像。国内服务器建议优先用阿里云 ACR 地址，拉取速度通常明显快于 GHCR / Docker Hub。
+三处仓库由**同一条 CI 流水线**以 `provenance: false` 构建并推送，manifest list 与 amd64 / arm64 子镜像的 digest 完全相同（每次发布的实际 digest 见 Actions 日志与 `docker buildx imagetools inspect` 输出），是同一份镜像。国内服务器建议优先用阿里云 ACR 地址，拉取速度通常明显快于 GHCR / Docker Hub。
 
 ```bash
-docker pull ghcr.io/joe12801/music-mp3-api:1.2.0
+docker pull ghcr.io/joe12801/music-mp3-api:1.3.0
 docker pull ghcr.io/joe12801/music-mp3-api:latest
-docker pull joe1280/music-mp3-api:1.2.0
+docker pull joe1280/music-mp3-api:1.3.0
 # 国内加速（华南3·广州）
-docker pull crpi-wv2uaegt8g2y0g3c.cn-guangzhou.personal.cr.aliyuncs.com/joeloveqt-project/music-mp3-api:1.2.0
+docker pull crpi-wv2uaegt8g2y0g3c.cn-guangzhou.personal.cr.aliyuncs.com/joeloveqt-project/music-mp3-api:1.3.0
 ```
 
 ## 快速运行
@@ -31,7 +31,7 @@ docker run -d --name music-api \
   -e MUSIC_MAX_CACHE_MB=2048 \
   -v mp3-cache:/app/data/cache \
   -v mp3-lyrics:/app/data/lyrics \
-  ghcr.io/joe12801/music-mp3-api:1.2.0
+  ghcr.io/joe12801/music-mp3-api:1.3.0
 
 curl http://127.0.0.1:8000/api/health      # 探活无需密钥
 curl -H "X-API-Key: <你的 API Key>" "http://127.0.0.1:8000/api/search?q=Chopin&limit=3"

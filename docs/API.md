@@ -1,8 +1,8 @@
 # Music MP3 API · 第三方接入文档
 
-> **版本** 1.2.0 ｜ **协议** HTTP/1.1 ｜ **数据格式** JSON（`UTF-8`）/ 音频二进制 ｜ **更新** 2026-11-20
+> **版本** 1.3.0 ｜ **协议** HTTP/1.1 ｜ **数据格式** JSON（`UTF-8`）/ 音频、视频二进制 ｜ **更新** 2026-12-01
 >
-> Music MP3 API 提供「搜索 → 解析 → 提取 MP3 → 本地缓存」的一站式音频接口。除 `/api/music` 与任务产物下载返回二进制外，其余接口均返回 JSON。
+> Music MP3 API 提供「搜索 → 解析 → 提取 MP3 → 本地缓存」的一站式音频接口，以及「按清晰度缓存 MP4 → 直链播放」的视频接口。除 `/api/music`、`/api/video` 与任务产物下载返回二进制外，其余接口均返回 JSON。
 
 ---
 
@@ -539,6 +539,100 @@ curl -X DELETE "$BASE/api/cache?key=9364247aab997569244b"
 
 ---
 
+### 4.13 视频接口（`/api/video` 系列）
+
+音频是"边下边转"，视频必须**整段下载完成**才能返回文件。为避免长视频把 HTTP 连接和反向代理拖到超时，视频提供两条路径：
+
+| 场景 | 推荐路径 |
+|---|---|
+| 网页 / App 内播放 | `GET /api/video/info` 看缓存 → 未命中则 `POST /api/video/jobs` 建任务并轮询进度 → 完成后 `<video src="/api/video?...">` 秒开 |
+| 外部播放器 / 脚本 / 下载工具 | 直接 `GET /api/video?...`，一次请求拿到 MP4；同档位二次请求直接 HIT |
+
+#### 4.13.1 `GET /api/video` — 获取视频 ★ 主接口
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `url` / `q` / `video_id` | string | 三选一 | 与音频接口完全一致 |
+| `height` | int | 否 | 清晰度**上限**：`360/480/720/1080`，不传用服务端默认（默认 720）。`720` 表示取不超过 720p 的最佳格式 |
+| `download` | bool | 否 | `true` 时 `Content-Disposition: attachment` |
+
+```bash
+curl -o out.mp4 "$BASE/api/video?video_id=dQw4w9WgXcQ&height=720"
+curl -I -H "Range: bytes=0-1023" "$BASE/api/video?video_id=dQw4w9WgXcQ&height=720"
+```
+
+响应头：`X-Cache: HIT|MISS`、`X-Video-Id`、`X-Video-Height`、`X-Video-Size`、`X-Video-Type`、`Accept-Ranges: bytes`。支持 `Range` → `206 Partial Content`。
+
+> 首次（`MISS`）请求会一直挂到整段视频下载 + faststart 重封装完成。1 小时 1080p 的视频可能要几分钟，**长视频请用下面的任务接口**，否则客户端的读超时或反向代理的 60s 超时可能先断开。
+
+#### 4.13.2 `GET /api/video/info` — 元数据 + 缓存状态 + 直链（不下载视频）
+
+```bash
+curl "$BASE/api/video/info?video_id=dQw4w9WgXcQ&height=720"
+```
+
+```json
+{
+  "video": { "id": "dQw4w9WgXcQ", "title": "Rick Astley - ...", "duration": 213, "channel": "..." },
+  "height": 720,
+  "video_url": "/api/video?video_id=dQw4w9WgXcQ&height=720",
+  "download_url": "/api/video?video_id=dQw4w9WgXcQ&height=720&download=true",
+  "qualities": [360, 480, 720, 1080],
+  "cache": { "hit": false, "size": null, "ext": null, "codec": "mp4", "height": 720 },
+  "limits": { "max_height": 1080, "max_duration_sec": 3600, "max_file_mb": 4096.0 }
+}
+```
+
+`video_url` 就是可直接播放的地址；播放器加不上请求头时拼 `&api_key=YOUR_KEY` 即可。
+
+#### 4.13.3 `POST /api/video/jobs` — 创建视频缓存任务
+
+```bash
+curl -X POST "$BASE/api/video/jobs" -H "Content-Type: application/json" \
+  -d '{"video_id":"dQw4w9WgXcQ","height":1080}'
+```
+
+```json
+{"job_id": "262c7ea0b2f44a32a5756b3903be1c0b", "status": "queued", "progress": 0.0, "message": "排队中"}
+```
+
+#### 4.13.4 `GET /api/video/jobs/{job_id}` — 查询视频任务（也可用 `/api/jobs/{job_id}`）
+
+```json
+{
+  "status": "running",
+  "progress": 46.2,
+  "message": "下载视频 12.4 MB",
+  "result": null
+}
+```
+
+完成后 `status=done`，`progress=100`，`result` 形如：
+
+```json
+{
+  "cache_hit": false, "height": 360, "size": 11903239, "ext": ".mp4",
+  "video_url": "/api/video?video_id=dQw4w9WgXcQ&height=360",
+  "download_url": "/api/video?video_id=dQw4w9WgXcQ&height=360&download=true",
+  "type": "video"
+}
+```
+
+> 想直接下载任务产物，也可以 `GET /api/jobs/{job_id}/download`（视频任务会返回 `video/mp4` 附件）。
+
+失败时 `status=error`，`error` 给出原因（超时长、超体积、源不可下载等）。
+
+#### 4.13.5 缓存管理
+
+```bash
+curl "$BASE/api/video/lookup?video_id=dQw4w9WgXcQ&height=720"   # 纯本地，不联网
+curl -X DELETE "$BASE/api/video/cache?video_id=dQw4w9WgXcQ"     # 不传参数 = 清空全部视频缓存
+```
+
+视频缓存与音频缓存**完全独立**：不同目录、不同索引、不同容量与 TTL，键为 `sha1(video_id | height | mp4)`。
+
+---
+
 ## 5. 缓存与音频语义
 
 | 概念 | 说明 |
@@ -716,7 +810,7 @@ console.log(probe.status, probe.headers.get("X-Cache"), probe.headers.get("Conte
 |---|---|
 | 实时 OpenAPI 3.x | `GET {BASE_URL}/openapi.json`（**以此为准**） |
 | 交互式文档 | `GET {BASE_URL}/docs` |
-| 仓库静态快照 | `docs/openapi.json`（v1.2.0 快照，可导入 Postman / Apifox / 代码生成器） |
+| 仓库静态快照 | `docs/openapi.json`（v1.3.0 快照，可导入 Postman / Apifox / 代码生成器） |
 
 FastAPI 自动生成规格，`/api/health` 无需认证即可探活。注意 `DELETE /api/cache`、`/downloads/*` 等管理/静态能力不全部体现在规格中，调用前请与部署方确认开放范围。
 
@@ -726,6 +820,7 @@ FastAPI 自动生成规格，`/api/health` 无需认证即可探活。注意 `DE
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| 1.3.0 | 2026-12-01 | 新增视频接口：`/api/video`、`/api/video/info`、`/api/video/jobs`、`/api/video/lookup`、`DELETE /api/video/cache`；MP4 优先 h264+aac、faststart 重封装、独立视频缓存；演示页支持在线看视频与复制直链 |
 | 1.2.0 | 2026-11-20 | 歌词接口新增 LRCLIB 兜底；YouTube 无字幕时按标题/歌手/时长匹配同步歌词 |
 | 1.1.0 | 2026-11-20 | 新增 `GET /api/lyrics` 同步歌词接口与演示页逐行高亮播放器 |
 | 1.0.0 | 2026-11-20 | 首个第三方接入文档；9 组接口、Range/206、缓存、异步任务、API Key 认证 |

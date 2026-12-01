@@ -1,8 +1,8 @@
 # Music MP3 API
 
-> GitHub: <https://github.com/joe12801/music-mp3-api> ｜ License: [MIT](LICENSE) ｜ CI: [![CI](https://github.com/joe12801/music-mp3-api/actions/workflows/ci.yml/badge.svg)](https://github.com/joe12801/music-mp3-api/actions/workflows/ci.yml) ｜ Docker: [![Docker](https://github.com/joe12801/music-mp3-api/actions/workflows/docker.yml/badge.svg)](https://github.com/joe12801/music-mp3-api/actions/workflows/docker.yml) ｜ 版本 `1.2.0`
+> GitHub: <https://github.com/joe12801/music-mp3-api> ｜ License: [MIT](LICENSE) ｜ CI: [![CI](https://github.com/joe12801/music-mp3-api/actions/workflows/ci.yml/badge.svg)](https://github.com/joe12801/music-mp3-api/actions/workflows/ci.yml) ｜ Docker: [![Docker](https://github.com/joe12801/music-mp3-api/actions/workflows/docker.yml/badge.svg)](https://github.com/joe12801/music-mp3-api/actions/workflows/docker.yml) ｜ 版本 `1.3.0`
 
-一个本地自建的音乐音频接口：用户给一个关键词或 YouTube 链接，服务用 **yt-dlp** 拉取最佳音轨、用 **ffmpeg** 提取/转码成 MP3 返回，并把结果写入本地缓存；同样的请求再次调用时直接读缓存返回，不再联网、不再转码。
+一个本地自建的音乐音频 / 视频接口：用户给一个关键词或 YouTube 链接，服务用 **yt-dlp** 拉取最佳音轨、用 **ffmpeg** 提取/转码成 MP3 返回，并把结果写入本地缓存；同样的请求再次调用时直接读缓存返回，不再联网、不再转码。同一个服务还提供**视频接口**：按清晰度下载 MP4、缓存到本地，可直接在网页里看，也可以把直链丢给 VLC / Infuse / 电视盒子或你自己的程序。
 
 ```bash
 git clone https://github.com/joe12801/music-mp3-api.git
@@ -54,6 +54,8 @@ python run.py               # http://127.0.0.1:8000
 - **安全**：默认域名白名单、禁用户名/非标端口、搜索词防参数注入、可选 API Key、CORS 可控。
 - **自带演示页**：`/` 一个可搜索/播放/查看缓存的单页 UI，无任何外部 CDN 依赖。
 - **同步歌词**：`/api/lyrics` 优先用 yt-dlp 拉取 YouTube 人工/自动字幕；视频没有字幕时自动回退到 LRCLIB，按标题/歌手/时长匹配同步 LRC 歌词。解析结果带时间轴并缓存，演示播放器逐行高亮、自动滚动、点击跳转。
+- **视频接口**：`/api/video` 按清晰度上限（360/480/720/1080）取 MP4，优先 h264+aac，下载后自动 `-movflags +faststart` 重封装，配合 Range 边下边播；视频缓存独立目录、独立容量与 TTL，不会挤占音频缓存。
+- **演示页可看视频**：每条搜索结果多一个「视频」按钮，弹窗内可选清晰度、显示缓存状态与体积、一键缓存、复制直链（可直接给外部播放器）。首次播放走后台任务，进度实时可见。
 
 ## 环境要求
 
@@ -120,14 +122,14 @@ python run.py                  :: 也可直接双击 start.bat
 
 ```bash
 # 直接拉官方镜像（三处仓库是同一份镜像，digest 相同）
-#   GHCR         ghcr.io/joe12801/music-mp3-api:1.2.0
-#   Docker Hub   joe1280/music-mp3-api:1.2.0
-#   阿里云 ACR    crpi-wv2uaegt8g2y0g3c.cn-guangzhou.personal.cr.aliyuncs.com/joeloveqt-project/music-mp3-api:1.2.0   ← 国内更快
+#   GHCR         ghcr.io/joe12801/music-mp3-api:1.3.0
+#   Docker Hub   joe1280/music-mp3-api:1.3.0
+#   阿里云 ACR    crpi-wv2uaegt8g2y0g3c.cn-guangzhou.personal.cr.aliyuncs.com/joeloveqt-project/music-mp3-api:1.3.0   ← 国内更快
 docker run -d --name music-api -p 127.0.0.1:8000:8000 \
   -e MUSIC_API_KEY=<你的 API Key> \
   -v mp3-cache:/app/data/cache \
   -v mp3-lyrics:/app/data/lyrics \
-  ghcr.io/joe12801/music-mp3-api:1.2.0
+  ghcr.io/joe12801/music-mp3-api:1.3.0
 
 # 或用仓库自带的编排文件（自动读取同目录 .env）
 cp .env.example .env && docker compose up -d
@@ -136,8 +138,8 @@ cp .env.example .env && docker compose up -d
 docker build -t music-mp3-api:local .
 
 # 国内服务器建议改拉阿里云镜像（与 GHCR / Docker Hub 内容一致）
-docker pull crpi-wv2uaegt8g2y0g3c.cn-guangzhou.personal.cr.aliyuncs.com/joeloveqt-project/music-mp3-api:1.2.0
-docker pull joe1280/music-mp3-api:1.2.0
+docker pull crpi-wv2uaegt8g2y0g3c.cn-guangzhou.personal.cr.aliyuncs.com/joeloveqt-project/music-mp3-api:1.3.0
+docker pull joe1280/music-mp3-api:1.3.0
 ```
 
 > 容器内必须 `MUSIC_HOST=0.0.0.0`（镜像已设好），否则端口映射访问不到；用 `--env-file .env` 时确认 `.env` 里的 `MUSIC_HOST` 不是 `127.0.0.1`。镜像以 UID 10001 运行，bind mount 宿主目录需先 `chown -R 10001:10001 ./data`；`.dockerignore` 白名单确保 `.env`、cookies、`*.log`、缓存音频不会进入镜像。
@@ -158,8 +160,6 @@ docker pull joe1280/music-mp3-api:1.2.0
 | `MUSIC_LYRICS_TTL_DAYS` | `7` | 字幕歌词缓存天数，独立于音频缓存，`0` = 永不过期 |
 | `MUSIC_LYRICS_EXTERNAL` | `true` | YouTube 无字幕时是否回退到 LRCLIB 第三方歌词库；`false` 可完全关闭外部歌词请求 |
 | `MUSIC_MAX_FILE_MB` | `60` | 单个音频上限，`0` = 不限制 |
-
-> 上表是软件默认值。需要大容量缓存时可在 `.env` 里调大，例如 `MUSIC_MAX_CACHE_MB=1024000`（1000 × 1024 MB = 1000 GB）、`MUSIC_CACHE_TTL_DAYS=0`（0 = 不做 TTL 过期清理，缓存永久保留）。改完需重启服务生效，`/api/cache` 的 `limit_mb` 与 `ttl_seconds` 会显示新值。即使关闭 TTL，缓存仍受 LRU 容量上限约束：超过上限时按最近使用时间淘汰最旧文件，不会无限增长。
 | `MUSIC_MP3_BITRATE` | `192` | 默认码率，可选 `64/96/128/192/256/320` |
 | `MUSIC_MAX_DURATION_SEC` | `900` | 拒绝超过该时长的视频，`0` = 不限制（防止误下整场直播） |
 | `MUSIC_MAX_CONCURRENT_DOWNLOADS` | `2` | 同时下载数上限 |
@@ -173,6 +173,17 @@ docker pull joe1280/music-mp3-api:1.2.0
 | `MUSIC_YTDLP_EXTRACTOR_ARGS` | 空 | JSON，透传 yt-dlp `extractor_args`，见下方「访问受限」 |
 | `MUSIC_EXTRA_ALLOWED_HOSTS` | 空 | 逗号分隔的额外域名白名单 |
 | `MUSIC_JOB_WORKERS` / `MUSIC_JOB_TTL_SEC` | `4` / `3600` | 后台任务线程数与结果保留时间 |
+| `MUSIC_VIDEO_ENABLED` | `true` | 视频接口总开关，`false` 时 `/api/video*` 直接 404 |
+| `MUSIC_VIDEO_CACHE_DIR` | `<cache>/video` | 视频缓存目录，默认在 `MUSIC_CACHE_DIR` 下的 `video/` 子目录 |
+| `MUSIC_VIDEO_MAX_CACHE_MB` | `102400` | 视频缓存上限（MB），`0` = 不限制；只约束视频，不动音频缓存 |
+| `MUSIC_VIDEO_CACHE_TTL_DAYS` | `0` | 视频缓存滑动过期天数，`0` = 永不过期 |
+| `MUSIC_VIDEO_MAX_FILE_MB` | `2048` | 单个视频上限（MB），`0` = 不限制 |
+| `MUSIC_VIDEO_MAX_HEIGHT` | `1080` | 可请求的最高清晰度 |
+| `MUSIC_VIDEO_DEFAULT_HEIGHT` | `720` | 不传 `height` 时的默认清晰度（网页播放器默认项） |
+| `MUSIC_VIDEO_MAX_DURATION_SEC` | `3600` | 拒绝超过该时长的视频，`0` = 不限制 |
+| `MUSIC_VIDEO_MAX_CONCURRENT` | `1` | 同时进行的视频下载数，视频体积大，默认只跑一个 |
+
+> 上表是软件默认值。需要大容量缓存时可在 `.env` 里调大，例如 `MUSIC_MAX_CACHE_MB=1024000`（1000 × 1024 MB = 1000 GB）、`MUSIC_CACHE_TTL_DAYS=0`（0 = 不做 TTL 过期清理，缓存永久保留）；视频同理用 `MUSIC_VIDEO_MAX_CACHE_MB` / `MUSIC_VIDEO_CACHE_TTL_DAYS` 单独设置。改完需重启服务生效，`/api/cache` 的 `limit_mb` 与 `ttl_seconds` 会显示新值。即使关闭 TTL，缓存仍受 LRU 容量上限约束：超过上限时按最近使用时间淘汰最旧文件，不会无限增长。
 
 ## 接口一览
 
@@ -189,11 +200,19 @@ docker pull joe1280/music-mp3-api:1.2.0
 | `POST` | `/api/jobs` | 创建后台下载任务，body: `{url,q,video_id,bitrate}` |
 | `GET` | `/api/jobs` / `/api/jobs/{id}` | 任务列表 / 状态与进度 |
 | `GET` | `/api/jobs/{id}/download` | 下载任务产出的音频 |
-| `GET` | `/api/cache` | 缓存统计与条目列表 |
+| `GET` | `/api/cache` | 缓存统计与条目列表（音频 + 视频） |
 | `GET` | `/api/cache/lookup?video_id=&bitrate=` | 纯本地查询是否已缓存（不联网） |
 | `DELETE` | `/api/cache?video_id=&key=` | 删除指定缓存；不带参数则清空 |
+| `GET` | `/api/video?url=&q=&video_id=&height=&download=` | **视频主接口**：返回 MP4（首次下载并缓存） |
+| `GET` | `/api/video/info?video_id=&height=` | 视频元数据 + 缓存状态 + 直链（不下载视频） |
+| `GET` | `/api/video/lookup?video_id=&height=` | 纯本地查询视频是否已缓存（不联网） |
+| `DELETE` | `/api/video/cache?video_id=&key=` | 删除视频缓存；不带参数则清空 |
+| `POST` | `/api/video/jobs` | 创建视频缓存任务，body: `{url,q,video_id,height}` |
+| `GET` | `/api/video/jobs/{id}` | 视频任务状态与进度（也可用 `/api/jobs/{id}`） |
 
 `/api/music` 返回音频二进制，同时带这些响应头：`X-Cache: HIT|MISS`、`X-Video-Id`、`X-Audio-Bitrate`、`X-Audio-Codec`、`X-Audio-Size`、`Content-Disposition`（`inline` 播放 / `download=true` 时为 `attachment`）。
+
+`/api/video` 返回视频二进制，响应头为：`X-Cache: HIT|MISS`、`X-Video-Id`、`X-Video-Height`、`X-Video-Size`、`X-Video-Type`、`Content-Disposition`。两个接口都支持 `Range` / `206`，播放器可以随意拖动进度。
 
 ### curl 示例
 
@@ -222,6 +241,18 @@ curl -o out.mp3 "http://127.0.0.1:8000/api/jobs/$JOB/download"
 curl "http://127.0.0.1:8000/api/cache"
 curl -X DELETE "http://127.0.0.1:8000/api/cache?video_id=dQw4w9WgXcQ"
 curl -X DELETE "http://127.0.0.1:8000/api/cache"
+
+# 7. 视频：先查状态（不下载），再取文件（首次下载并缓存）
+curl "http://127.0.0.1:8000/api/video/info?video_id=dQw4w9WgXcQ&height=720"
+curl -o out.mp4 "http://127.0.0.1:8000/api/video?video_id=dQw4w9WgXcQ&height=720"
+curl -I -H "Range: bytes=0-1023" "http://127.0.0.1:8000/api/video?video_id=dQw4w9WgXcQ&height=720"  # 206 + X-Cache
+
+# 8. 视频走后台任务（长视频推荐，可看真实进度）
+VJOB=$(curl -s -X POST "http://127.0.0.1:8000/api/video/jobs" \
+       -H "Content-Type: application/json" \
+       -d '{"video_id":"dQw4w9WgXcQ","height":1080}' | python -c "import sys,json;print(json.load(sys.stdin)['job_id'])")
+curl "http://127.0.0.1:8000/api/video/jobs/$VJOB"      # 轮询 progress / message
+curl -o out.mp4 "http://127.0.0.1:8000/api/jobs/$VJOB/download"
 ```
 
 带 API Key 时：`curl -H "X-API-Key: your-key" ...`；`<audio>`/`<a>` 标签无法设置请求头，用 `?api_key=your-key` 查询参数。
@@ -233,6 +264,27 @@ curl -X DELETE "http://127.0.0.1:8000/api/cache"
 - 命中时更新 `last_access`，滑动 TTL 让常听的曲目不会被清掉；超容量时按 `last_access` 最旧的淘汰。
 - 启动时自动清理崩溃残留的 `.part` 和不在索引里的孤儿音频文件。
 - 并发安全：缓存读写用 `RLock`；不同输入（搜索词 / 直链）解析到同一 `video_id` 时，按 video_id 加锁，只会下载一次。
+- 视频缓存走同一套逻辑，但目录 / 索引 / 容量 / TTL 全部独立：默认 `data/cache/video/`，键为 `sha1(video_id | height | mp4)`，同一视频不同清晰度各存一份。
+
+## 视频接口：在线看 / 缓存 / 接到别处
+
+视频和音频共用一套 yt-dlp / WARP / cookies 配置，只是格式选择与缓存目录不同。
+
+**最大的一处差异是"首次请求"**：MP4 无法像音频那样边下边转，必须先完整下载才能返回文件。因此服务给了两条路径：
+
+| 场景 | 用法 |
+| --- | --- |
+| 网页播放（演示页默认） | 先 `GET /api/video/info` 看缓存状态；未命中就 `POST /api/video/jobs` 建任务、轮询 `/api/video/jobs/{id}` 拿真实进度，完成后 `<video src="/api/video?...">` 秒开 |
+| 外部播放器 / 脚本（VLC、IINA、Infuse、电视盒子、下载工具） | 直接 `GET /api/video?video_id=...&height=720`，一次请求拿到整段 MP4；之后同一档位就是 HIT，毫秒级 |
+
+关键行为：
+
+- **清晰度**：`height` 是"上限"而不是精确值，`720` 会取不超过 720p 的最佳格式；不传则用 `MUSIC_VIDEO_DEFAULT_HEIGHT`（默认 720）。候选按 `h264+m4a` → `mp4` → 任意流排序，保证 iPhone / Android / 电视盒都能硬解。
+- **FastStart**：下载完成后用 ffmpeg 做一次 `-c copy -movflags +faststart`，moov 前置（实测 `moov` 位于文件第 36 字节），浏览器可以边下边播、随意拖动，不用等整段加载。
+- **缓存**：默认 100 GB（`MUSIC_VIDEO_MAX_CACHE_MB`）、永不过期（`MUSIC_VIDEO_CACHE_TTL_DAYS=0`）、单文件 2 GB（`MUSIC_VIDEO_MAX_FILE_MB`）、最长 1 小时（`MUSIC_VIDEO_MAX_DURATION_SEC`）。视频下载默认只跑 1 个并发，避免打满带宽影响音频。
+- **接到别处**：`/api/video/info` 里的 `video_url` / `download_url` 就是可直接播放的地址，用 `?api_key=` 带上密钥即可（播放器无法自定义请求头）。演示页的「视频」弹窗里有「复制直链」，复制出来就是带密钥的完整 URL。
+- **示例**：在 VLC 里「打开网络串流」粘贴
+  `https://mp3.example.com/api/video?video_id=dQw4w9WgXcQ&height=720&api_key=YOUR_KEY`
 
 ## 访问受限 / 403 / Sign in to confirm 怎么办
 
@@ -310,6 +362,22 @@ yt-dlp 的 `YoutubeDL.close()` 只要设置了 `cookiefile` 就会把 cookiejar 
 
 服务端已从 `MUSIC_COOKIES_FILE` 每次生成**临时副本**交给 yt-dlp，主凭证文件保持只读；`tools/import_cookie_editor.py --verify` 也改为只验证临时副本。不要再把 `--cookies` 直接指向主凭证文件。
 
+### cookies 半失效时自动降级（不会删除你的浏览器 cookie）
+
+登录态出问题时，YouTube 不会直接报 401，而是返回**降级响应**：解析只拿到 `storyboard` 图片格式，于是 yt-dlp 报
+`Requested format is not available` / `The page needs to be reloaded`，下载阶段则报 `Sign in to confirm you're not a bot`。
+
+服务端对这两种情况都做了一次**匿名重试**：命中上述错误时自动去掉 cookies 重新请求，并把这套 cookies 冷却 15 分钟
+（`GET /api/health` 的 `download.cookies.suspended` 会变成 `true`），避免每次请求都先失败一次。冷却结束后会自动
+再试一次 cookies，所以刷新凭证后无需重启服务。
+
+> 这里的"去掉 cookies"只作用于单次请求的临时副本，**不会读写或删除**浏览器 cookie，也不会改动 `data/cookies.txt`。
+> 如果希望恢复登录态（年龄限制 / 会员内容），用 Cookie-Editor 重新导出一次再导入即可：
+> `python tools/import_cookie_editor.py --from-file data/_clipboard_raw.txt --verify`
+
+实测（2026-12）：同一台机器、同一个出口，带半失效 cookies 时所有视频都报 `Requested format is not available`，
+去掉 cookies 后 47 个格式齐全；说明是**登录态失效**而不是网络问题。
+
 ### `Sign in to confirm you're not a bot` 排障 → 用免费 WARP 换出口
 
 实测结论（2026-11）：该报错**与登录态无关**。带完整登录 cookie、不带 cookie、走环境代理、合并访客/rollout cookie（`VISITOR_INFO1_LIVE` / `__Secure-ROLLOUT_TOKEN`）、6 组 `player_client`、以及 embed / nocookie / music / m.youtube 入口，结果完全一致；同一时间只有少数视频（如 `dQw4w9WgXcQ`）能正常解析。
@@ -371,6 +439,19 @@ yt-dlp 的 `YoutubeDL.close()` 只要设置了 `cookiefile` 就会把 cookiejar 
    ```
 
 实测：出口从云厂商 IP（被 YouTube 限制）变为 Cloudflare `AS13335` 出口；`CtRQVrhg1HY`（Beyond《真的爱你》MV）从被拦变为正常返回 **43 个格式**，经 `/api/music` 下载出 192 kbps / 285 秒 MP3，二次请求 `X-Cache: HIT`。
+
+#### 出口被限流（429 / 大面积 bot 校验）怎么处理
+
+批量下视频或短时间内多次探测时，YouTube 会对 WARP 出口返回 `HTTP 429 Too Many Requests`，随后大量视频开始报
+`Sign in to confirm you're not a bot` 或 `Requested format is not available`。这不是代码问题，换一个出口即可：
+
+```bash
+warp-cli --accept-tos disconnect && sleep 3 && warp-cli --accept-tos connect
+curl -s --socks5-hostname 127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^ip=|^loc='
+```
+
+出口 IP 变化后立即恢复（实测从 `2a09:bac1:…` 切到 `2a09:bac5:…`，三个原本被拦的视频全部正常解析）。因此视频下载默认
+`MUSIC_VIDEO_MAX_CONCURRENT=1`，不建议开大。
 
 > 备注：开源 userspace 实现 `warp-plus` 在部分环境隧道握手成功但内部连通性测试始终失败（`context deadline exceeded`），故采用官方客户端。若 WARP 出口日后也被标记，再考虑 PO Token provider 或其它地区代理。`warp-cli disconnect` 可随时关闭隧道（不影响全局网络）。
 
@@ -508,6 +589,8 @@ python -m pytest -q
 
 测试全部 mock 掉网络下载，覆盖 URL 白名单与注入防护、缓存读写/淘汰/TTL/持久化、接口状态码、Range 请求、API Key、异步任务流程，可离线运行。
 
+视频部分（`tests/test_video.py`）覆盖：`/api/video` 返回 MP4、`Range` 请求返回 `206`、`attachment` 下载、`/api/video/info` 探测、`/api/video/lookup` 命中/未命中、非法参数 `422`、缓存删除、`MUSIC_VIDEO_ENABLED=false` 时返回 `404`、`/api/health` 与 `/api/cache` 的视频字段、视频异步任务全流程、格式选择器优先 H.264、清晰度归一化。
+
 ## 目录结构
 
 ```
@@ -517,7 +600,8 @@ music-mp3-api/
 │   ├── security.py      # 输入归一化、域名白名单、文件名清洗
 │   ├── cache.py         # 本地缓存（LRU / TTL / 原子索引）
 │   ├── downloader.py    # yt-dlp 双后端 + ffmpeg 转码 + 去重编排
-│   ├── jobs.py          # 后台任务队列
+│   ├── video.py         # 视频下载 + faststart 重封装 + 独立视频缓存
+│   ├── jobs.py          # 后台任务队列（音频 / 视频各一个实例）
 │   ├── lyrics.py        # YouTube 字幕 -> 同步歌词解析与缓存
 │   └── main.py          # FastAPI 接口层
 ├── static/index.html    # 演示页（单文件、无外部依赖）
@@ -540,10 +624,11 @@ music-mp3-api/
 │   ├── export_chrome_cookies_hybrid.py
 │   ├── renew_cert.example.cmd         # Windows（lego）证书续期模板
 │   └── renew_cert.example.sh          # Linux（certbot）证书续期模板
-├── tests/               # 离线单元测试（75 项，全部 mock 网络）
+├── tests/               # 离线单元测试（91 项，全部 mock 网络）
 ├── .github/workflows/ci.yml          # GitHub Actions：Ubuntu/Windows × py3.10/3.12 跑 pytest
 ├── .github/workflows/docker.yml      # GitHub Actions：镜像冒烟 + amd64/arm64 发布
 ├── data/cache/          # 音频缓存（已 gitignore）
+├── data/cache/video/    # 视频缓存（独立索引，已 gitignore）
 ├── data/lyrics/         # 字幕歌词缓存（已 gitignore）
 ├── data/cookies.txt     # 浏览器登录态（运行时生成，已 gitignore）
 ├── requirements.txt

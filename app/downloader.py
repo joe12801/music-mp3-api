@@ -136,6 +136,47 @@ def _browser_spec_cli(spec: tuple | None) -> str | None:
     return ":".join(str(x) for x in spec if x)
 
 
+# cookies 失效 / 被 YouTube 判定异常时的典型报错。
+# 这类失败大多不是"没权限"，而是登录态半失效后拿到了降级响应：
+# 匿名请求反而能正常返回格式列表。因此命中这些关键字时自动去掉 cookies 重试一次。
+_COOKIE_FALLBACK_HINTS = (
+    "requested format is not available",
+    "no video formats found",
+    "failed to extract any player response",
+    "the page needs to be reloaded",
+    "nsig extraction failed",
+    "unable to extract yt initial",
+)
+
+
+def cookie_problem(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(hint in msg for hint in _COOKIE_FALLBACK_HINTS)
+
+
+def without_cookies(opts: dict) -> dict:
+    """复制一份去掉 cookies 的配置（只用于降级重试，不改动原始凭证文件）。"""
+    clone = dict(opts)
+    clone.pop("cookiefile", None)
+    clone.pop("cookiesfrombrowser", None)
+    return clone
+
+
+# 一旦确认 cookies 会让 YouTube 返回降级响应，就冷却一段时间直接走匿名请求，
+# 避免每次请求都先失败一次、白白多花几秒。到期后自动重新尝试 cookies。
+_COOKIE_COOLDOWN = 0.0
+
+
+def cookies_suspended() -> bool:
+    return time.time() < _COOKIE_COOLDOWN
+
+
+def suspend_cookies(seconds: int = 900) -> None:
+    global _COOKIE_COOLDOWN
+    _COOKIE_COOLDOWN = time.time() + seconds
+    logger.warning("cookies 当前会导致 YouTube 返回降级响应，%d 秒内改用匿名请求", seconds)
+
+
 _JS_RUNTIME_CACHE: dict | None | str = "unset"
 
 
@@ -244,7 +285,7 @@ def _base_opts(settings: Settings) -> dict:
     js_rt = _js_runtime_spec()
     if js_rt:
         opts["js_runtimes"] = js_rt
-    if settings.cookies_file:
+    if settings.cookies_file and not cookies_suspended():
         p = Path(settings.cookies_file).expanduser()
         if p.is_file():
             # 用临时副本，防止 yt-dlp 回写时冲掉 HttpOnly 登录态
@@ -252,7 +293,7 @@ def _base_opts(settings: Settings) -> dict:
         else:
             logger.warning("配置的 cookies 文件不存在：%s", p)
     # 两种 cookie 来源可同时配置，yt-dlp 会自动合并
-    if settings.cookies_from_browser:
+    if settings.cookies_from_browser and not cookies_suspended():
         opts["cookiesfrombrowser"] = settings.cookies_from_browser
     if settings.ytdlp_extractor_args:
         opts["extractor_args"] = settings.ytdlp_extractor_args
@@ -420,10 +461,22 @@ def extract_info(target: Target, settings: Settings, *, flat: bool = False, igno
         opts["playlistend"] = target.search_limit
 
     if backend == "python":
-        info = _py_extract(target.value, opts)
-    else:
-        info = _cli_extract(target.value, opts, settings.ytdlp_timeout)
-    return info
+        try:
+            return _py_extract(target.value, opts)
+        except DownloadError as exc:
+            if opts.get("cookiefile") and cookie_problem(exc):
+                logger.warning("带 cookies 解析失败（%s），改用匿名请求重试", exc)
+                suspend_cookies()
+                return _py_extract(target.value, without_cookies(opts))
+            raise
+    try:
+        return _cli_extract(target.value, opts, settings.ytdlp_timeout)
+    except DownloadError as exc:
+        if opts.get("cookiefile") and cookie_problem(exc):
+            logger.warning("带 cookies 解析失败（%s），改用匿名请求重试", exc)
+            suspend_cookies()
+            return _cli_extract(target.value, without_cookies(opts), settings.ytdlp_timeout)
+        raise
 
 
 def search_videos(target: Target, settings: Settings) -> list[dict]:
@@ -636,6 +689,15 @@ class Downloader:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([url])
         except Exception as exc:
+            if opts.get("cookiefile") and cookie_problem(exc):
+                logger.warning("带 cookies 下载失败（%s），改用匿名请求重试", exc)
+                suspend_cookies()
+                try:
+                    with yt_dlp.YoutubeDL(without_cookies(opts)) as ydl:
+                        ydl.download([url])
+                    return
+                except Exception as retry_exc:
+                    raise DownloadError(f"下载失败：{retry_exc}") from retry_exc
             raise DownloadError(f"下载失败：{exc}") from exc
 
     def _cli_download(self, url: str, outtmpl: str, progress_cb: ProgressCB) -> None:
@@ -643,21 +705,37 @@ class Downloader:
         if not exe:
             raise DependencyMissing("未找到 yt-dlp 命令行")
         opts = _base_opts(self.settings)
-        cmd = [
-            exe, *_cli_common_args(self.settings, opts), "--no-progress",
-            "-f", "bestaudio/best", "-o", outtmpl, url,
-        ]
+
+        def build(opts_used: dict) -> list[str]:
+            return [
+                exe, *_cli_common_args(self.settings, opts_used), "--no-progress",
+                "-f", "bestaudio/best", "-o", outtmpl, url,
+            ]
+
         _emit(progress_cb, 20, "下载最佳音轨")
         try:
             proc = subprocess.run(
-                cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                build(opts), capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=self.settings.ytdlp_timeout * 10,
             )
         except subprocess.TimeoutExpired as exc:
             raise DownloadError("下载超时") from exc
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout or "").strip().splitlines()[-6:]
-            raise DownloadError("下载失败：" + " / ".join(detail))
+            error = DownloadError("下载失败：" + " / ".join(detail))
+            if opts.get("cookiefile") and cookie_problem(error):
+                logger.warning("带 cookies 下载失败，改用匿名请求重试")
+                suspend_cookies()
+                proc = subprocess.run(
+                    build(without_cookies(opts)), capture_output=True, text=True,
+                    encoding="utf-8", errors="replace",
+                    timeout=self.settings.ytdlp_timeout * 10,
+                )
+                if proc.returncode == 0:
+                    return
+                detail = (proc.stderr or proc.stdout or "").strip().splitlines()[-6:]
+                error = DownloadError("下载失败：" + " / ".join(detail))
+            raise error
 
     def health(self) -> dict:
         return {
@@ -675,5 +753,7 @@ class Downloader:
                     self.settings.cookies_file and Path(self.settings.cookies_file).is_file()
                 ),
                 "from_browser": _browser_spec_cli(self.settings.cookies_from_browser),
+                # 命中降级时为 true：说明当前用匿名请求（见 README「cookies 降级」）
+                "suspended": cookies_suspended(),
             },
         }

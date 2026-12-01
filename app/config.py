@@ -71,6 +71,11 @@ DEFAULT_CACHE_DIR = BASE_DIR / "data" / "cache"
 
 ALLOWED_BITRATES: tuple[int, ...] = (64, 96, 128, 192, 256, 320)
 
+# 视频档位：高度上限（yt-dlp 取 height<=N 的最佳格式，不会强行拉大）
+VIDEO_HEIGHTS: tuple[int, ...] = (360, 480, 720, 1080)
+VIDEO_MIN_HEIGHT = 144
+VIDEO_MAX_HEIGHT = 2160
+
 # 默认仅放行 YouTube 相关域名，避免把服务变成任意 URL 的下载代理（SSRF / 滥用）
 YOUTUBE_HOSTS: frozenset[str] = frozenset(
     {
@@ -171,6 +176,17 @@ class Settings:
     mp3_bitrate: int
     max_duration_sec: int
 
+    # 视频
+    video_enabled: bool
+    video_cache_dir: Path
+    video_max_cache_mb: float
+    video_cache_ttl_days: float
+    video_max_file_mb: float
+    video_max_height: int
+    video_default_height: int
+    video_max_duration_sec: int
+    video_max_concurrent: int
+
     # 下载
     max_concurrent_downloads: int
     ytdlp_timeout: int
@@ -201,6 +217,18 @@ class Settings:
         return self.cache_ttl_days * 86400
 
     @property
+    def video_max_cache_bytes(self) -> int:
+        return int(self.video_max_cache_mb * 1024 * 1024)
+
+    @property
+    def video_max_file_bytes(self) -> int:
+        return int(self.video_max_file_mb * 1024 * 1024)
+
+    @property
+    def video_ttl_seconds(self) -> float:
+        return self.video_cache_ttl_days * 86400
+
+    @property
     def allowed_hosts(self) -> frozenset[str]:
         return YOUTUBE_HOSTS | frozenset(h.lower().lstrip(".") for h in self.extra_allowed_hosts)
 
@@ -211,6 +239,15 @@ def get_settings() -> Settings:
     cache_dir = Path(_str("MUSIC_CACHE_DIR", str(DEFAULT_CACHE_DIR))).expanduser()
     if not cache_dir.is_absolute():
         cache_dir = (BASE_DIR / cache_dir).resolve()
+
+    # 视频单独一个缓存目录：容量 / TTL / 淘汰都跟音频互不影响
+    video_cache_dir = _str("MUSIC_VIDEO_CACHE_DIR")
+    if video_cache_dir:
+        video_cache_dir_path = Path(video_cache_dir).expanduser()
+        if not video_cache_dir_path.is_absolute():
+            video_cache_dir_path = (BASE_DIR / video_cache_dir_path).resolve()
+    else:
+        video_cache_dir_path = cache_dir / "video"
 
     bitrate = _int("MUSIC_MP3_BITRATE", 192)
     if bitrate not in ALLOWED_BITRATES:
@@ -229,6 +266,13 @@ def get_settings() -> Settings:
             p = (BASE_DIR / p).resolve()
         cookies_file = str(p)
 
+    video_max_height = min(
+        VIDEO_MAX_HEIGHT, max(VIDEO_MIN_HEIGHT, _int("MUSIC_VIDEO_MAX_HEIGHT", 1080))
+    )
+    video_default_height = min(
+        video_max_height, max(VIDEO_MIN_HEIGHT, _int("MUSIC_VIDEO_DEFAULT_HEIGHT", 720))
+    )
+
     return Settings(
         host=_str("MUSIC_HOST", "127.0.0.1"),
         port=_int("MUSIC_PORT", 8000),
@@ -246,6 +290,17 @@ def get_settings() -> Settings:
         max_file_mb=max(0.0, _float("MUSIC_MAX_FILE_MB", 60)),
         mp3_bitrate=bitrate,
         max_duration_sec=max(0, _int("MUSIC_MAX_DURATION_SEC", 900)),
+        video_enabled=_bool("MUSIC_VIDEO_ENABLED", True),
+        video_cache_dir=video_cache_dir_path,
+        # 视频单文件普遍比音频大一个量级，容量与大小上限单独给一套默认值
+        video_max_cache_mb=max(0.0, _float("MUSIC_VIDEO_MAX_CACHE_MB", 102400)),
+        video_cache_ttl_days=max(0.0, _float("MUSIC_VIDEO_CACHE_TTL_DAYS", 0)),
+        video_max_file_mb=max(0.0, _float("MUSIC_VIDEO_MAX_FILE_MB", 2048)),
+        video_max_height=video_max_height,
+        # 不传 height 时的默认清晰度：默认 720p，兼顾清晰度与首次下载耗时
+        video_default_height=video_default_height,
+        video_max_duration_sec=max(0, _int("MUSIC_VIDEO_MAX_DURATION_SEC", 3600)),
+        video_max_concurrent=max(1, _int("MUSIC_VIDEO_MAX_CONCURRENT", 1)),
         max_concurrent_downloads=max(1, _int("MUSIC_MAX_CONCURRENT_DOWNLOADS", 2)),
         ytdlp_timeout=max(5, _int("MUSIC_YTDLP_TIMEOUT", 60)),
         ytdlp_retries=max(0, _int("MUSIC_YTDLP_RETRIES", 3)),

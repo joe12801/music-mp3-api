@@ -1,7 +1,9 @@
 """异步任务队列：适合首次下载较慢时先拿 job_id，再轮询进度。
 
-同步接口 /api/music 会一直等到下载完成；任务接口把同样的流程放到后台线程池，
-前端可展示进度条，完成后用 /api/jobs/{id}/download 取文件。
+同步接口 /api/music、/api/video 会一直等到下载完成；任务接口把同样的流程放到
+后台线程池，前端可展示进度条，完成后用 /api/jobs/{id}/download 取文件。
+
+音频与视频各用一个 JobManager（各自的参数名、产出链接不同），互不影响。
 """
 from __future__ import annotations
 
@@ -10,13 +12,15 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Any, Callable
 
 from .config import Settings
 from .downloader import AudioResult
 from .security import Target
 
 WorkerFn = Callable[[Target, int, Callable[[float, str], None]], AudioResult]
+UrlBuilder = Callable[[str, Any], dict]
+
 
 
 @dataclass
@@ -30,7 +34,7 @@ class Job:
     finished_at: float | None = None
     result: dict | None = None
     error: str | None = None
-    artifact: AudioResult | None = field(default=None, repr=False)
+    artifact: AudioResult | Any | None = field(default=None, repr=False)
 
     def as_dict(self) -> dict:
         return {
@@ -47,11 +51,22 @@ class Job:
 
 
 class JobManager:
-    def __init__(self, settings: Settings, worker: WorkerFn):
+    def __init__(
+        self,
+        settings: Settings,
+        worker: WorkerFn,
+        *,
+        kind: str = "audio",
+        param_key: str = "bitrate",
+        url_builder: UrlBuilder | None = None,
+    ):
         self._worker = worker
         self._ttl = settings.job_ttl_sec
+        self.kind = kind
+        self._param_key = param_key
+        self._url_builder = url_builder
         self._executor = ThreadPoolExecutor(
-            max_workers=settings.job_workers, thread_name_prefix="music-job"
+            max_workers=settings.job_workers, thread_name_prefix=f"music-job-{kind}"
         )
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
@@ -63,9 +78,10 @@ class JobManager:
             status="queued",
             params={
                 "kind": target.kind,
+                "type": self.kind,
                 "value": target.display,
                 "video_id": target.video_id,
-                "bitrate": bitrate,
+                self._param_key: bitrate,
             },
             created_at=time.time(),
         )
@@ -90,9 +106,12 @@ class JobManager:
         try:
             result = self._worker(target, bitrate, on_progress)
             payload = result.as_dict()
+            payload["type"] = self.kind
             vid = result.meta.get("id")
             payload["download_url"] = f"/api/jobs/{job_id}/download"
-            if vid:
+            if self._url_builder is not None:
+                payload.update(self._url_builder(job_id, result))
+            elif vid:
                 payload["audio_url"] = f"/api/music?video_id={vid}&bitrate={result.entry.bitrate}"
             self._update(
                 job_id,

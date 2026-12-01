@@ -23,6 +23,7 @@ from .config import Settings
 logger = logging.getLogger(__name__)
 INDEX_NAME = "index.json"
 AUDIO_EXTS = {".mp3", ".m4a", ".aac", ".opus", ".ogg", ".webm", ".wav", ".flac"}
+VIDEO_EXTS = {".mp4", ".m4v", ".webm", ".mkv", ".mov"}
 
 
 @dataclass
@@ -36,6 +37,8 @@ class CacheEntry:
     created_at: float
     last_access: float
     meta: dict = field(default_factory=dict)
+    # audio / video：两种缓存目录各自一份索引，字段用于前端区分展示
+    kind: str = "audio"
 
     @property
     def ext(self) -> str:
@@ -44,6 +47,7 @@ class CacheEntry:
     def summary(self) -> dict:
         return {
             "key": self.key,
+            "kind": self.kind,
             "video_id": self.video_id,
             "title": self.meta.get("title"),
             "channel": self.meta.get("channel"),
@@ -58,11 +62,23 @@ class CacheEntry:
         }
 
 
+
 class CacheManager:
-    def __init__(self, settings: Settings, prune_orphans: bool = True):
-        self.dir: Path = settings.cache_dir
-        self.max_bytes: int = settings.max_cache_bytes
-        self.ttl: float = settings.ttl_seconds
+    def __init__(
+        self,
+        settings: Settings,
+        prune_orphans: bool = True,
+        *,
+        kind: str = "audio",
+        directory: Path | None = None,
+        max_bytes: int | None = None,
+        ttl: float | None = None,
+    ):
+        self.kind = kind
+        self.dir: Path = directory or settings.cache_dir
+        self.max_bytes: int = settings.max_cache_bytes if max_bytes is None else max_bytes
+        self.ttl: float = settings.ttl_seconds if ttl is None else ttl
+        self.exts: set[str] = AUDIO_EXTS | VIDEO_EXTS
         self.dir.mkdir(parents=True, exist_ok=True)
         self.index_path = self.dir / INDEX_NAME
 
@@ -99,6 +115,7 @@ class CacheManager:
                     entry = CacheEntry(**raw)
                 except TypeError:
                     continue
+                entry.kind = self.kind
                 if not (self.dir / entry.filename).is_file():
                     continue
                 if self.ttl and now - entry.last_access > self.ttl:
@@ -186,6 +203,7 @@ class CacheManager:
             created_at=now,
             last_access=now,
             meta=dict(meta or {}),
+            kind=self.kind,
         )
         with self._lock:
             old = self._entries.get(key)
@@ -240,7 +258,7 @@ class CacheManager:
             for path in self.dir.iterdir():
                 if not path.is_file() or path.name in known:
                     continue
-                if path.name.endswith(".part") or path.suffix.lower() in AUDIO_EXTS:
+                if path.name.endswith(".part") or path.suffix.lower() in self.exts:
                     try:
                         path.unlink()
                         removed += 1

@@ -22,6 +22,7 @@
   body {
     margin: 0; background: var(--bg); color: var(--text);
     font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    overflow-x: hidden;
   }
   a { color: var(--primary); text-decoration: none; }
   .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 60px; }
@@ -113,6 +114,25 @@
   .s.bad { background: #fde8ea; color: var(--danger); }
   .s.wait { background: var(--primary-soft); color: var(--primary); }
   .quick { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .badge.vid { background: #eef3ff; color: #4159a8; }
+  /* ---------- 视频播放弹窗 ---------- */
+  .modal { position: fixed; inset: 0; z-index: 40; display: none; align-items: center; justify-content: center; padding: 18px; background: rgba(20, 26, 46, .55); }
+  .modal.open { display: flex; }
+  .modal-card { width: min(940px, 100%); max-height: calc(100vh - 36px); overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 24px 60px rgba(20, 26, 46, .28); padding: 16px; }
+  .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .modal-head strong { font-size: 15px; }
+  .video-stage { position: relative; background: #0d1220; border-radius: 12px; overflow: hidden; }
+  .video-stage video { display: block; width: 100%; max-height: 62vh; background: #0d1220; }
+  .video-mask { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 22px; text-align: center; color: #e8ecf8; background: rgba(10, 14, 28, .84); font-size: 13px; line-height: 1.7; }
+  .video-mask.show { display: flex; }
+  .spinner { width: 30px; height: 30px; border-radius: 50%; border: 3px solid rgba(255,255,255,.18); border-top-color: #7c9bff; animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .modal-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  .modal-foot .row { margin-left: auto; }
+  .modal-foot a { font-size: 13px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 9px; }
+  .modal-foot a:hover { border-color: var(--primary); }
+  .api-box { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 10px; background: var(--surface-2); font-size: 12px; color: var(--muted); line-height: 1.8; }
+  .api-box code { display: block; margin-top: 4px; word-break: break-all; color: var(--text); }
   @media (max-width: 860px) {
     .player { grid-template-columns: 1fr; }
     .lyrics-panel { border-left: 0; border-top: 1px solid var(--border); padding-left: 0; padding-top: 12px; }
@@ -123,6 +143,18 @@
     .row > input[type=text] { flex-basis: 100%; }
     .row > select, .row > button.primary { flex: 1 1 120px; }
     .selftest { grid-template-columns: 1fr; }
+    .modal { padding: 0; }
+    .modal-card { width: 100%; max-width: 100vw; max-height: 100vh; border-radius: 0; padding: 12px; }
+    .modal-head { gap: 8px; }
+    .modal-head > div:first-child { flex: 1 1 100%; }
+    .modal-head .row { flex: 1 1 100%; justify-content: space-between; }
+    .modal-head .row select { flex: 1 1 auto; }
+    .video-stage video { max-height: 44vh; }
+    .modal-foot { gap: 8px; }
+    .modal-foot .row { margin-left: 0; width: 100%; }
+    .modal-foot .row button, .modal-foot .row a { flex: 1 1 0; text-align: center; padding: 8px 6px; white-space: nowrap; }
+    .item .actions { flex-wrap: wrap; }
+    .item .actions button { flex: 1 1 calc(50% - 4px); }
   }
 </style>
 </head>
@@ -131,7 +163,7 @@
   <header class="top">
     <div>
       <h1>Music MP3 API</h1>
-      <div class="sub">yt-dlp 下载 · ffmpeg 提取音频 · 本地缓存复用 · 播放同步歌词 · <a href="/docs" target="_blank">接口文档</a></div>
+      <div class="sub">yt-dlp 下载 · ffmpeg 提取音频 · 本地缓存复用 · 播放同步歌词 · 在线看视频 · <a href="/docs" target="_blank">接口文档</a></div>
     </div>
     <div class="top-right">
       <span class="pill"><span class="dot" id="statusDot"></span><span id="statusText">检查服务中…</span></span>
@@ -217,8 +249,46 @@
 
   <footer>
     仅供个人学习与自用，请仅下载你拥有版权或已获授权的内容，遵守 YouTube 服务条款与所在地法律法规，勿用于公开分发或商业用途。<br />
-    接口可直接调用：<code>GET /api/music?q=关键词&amp;bitrate=192</code> · <code>GET /api/search?q=关键词</code>
+    接口可直接调用：<code>GET /api/music?q=关键词&amp;bitrate=192</code> · <code>GET /api/video?q=关键词&amp;height=720</code> · <code>GET /api/search?q=关键词</code>
   </footer>
+</div>
+
+<!-- 视频播放：首次播放自动下载并缓存，直链可给任意播放器 / 程序使用 -->
+<div class="modal" id="videoModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div style="min-width:0">
+        <strong id="vTitle">视频</strong>
+        <div class="sub" id="vMeta"></div>
+      </div>
+      <div class="row">
+        <select id="vQuality" title="清晰度上限">
+          <option value="720" selected>720p</option>
+        </select>
+        <button class="ghost" id="vClose">关闭</button>
+      </div>
+    </div>
+    <div class="video-stage">
+      <video id="videoPlayer" controls playsinline preload="metadata"></video>
+      <div class="video-mask" id="vMask">
+        <div class="spinner"></div>
+        <div id="vMaskText">准备中…</div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span id="vCacheBadge"></span>
+      <span class="sub" id="vSize"></span>
+      <div class="row">
+        <button id="vCacheBtn">缓存到本地</button>
+        <button id="vCopy">复制直链</button>
+        <a id="vDl" href="#" download>下载视频</a>
+      </div>
+    </div>
+    <div class="api-box">
+      这个地址可以直接喂给 VLC / IINA / Infuse / 电视盒子或你自己的程序，首次访问会自动缓存：
+      <code id="vApiUrl">—</code>
+    </div>
+  </div>
 </div>
 <div class="toast" id="toast"></div>
 <button class="player-mini" id="playerMini" title="展开播放器"><span aria-hidden="true">♪</span><span class="mini-title" id="miniTitle">播放器</span><span aria-hidden="true">▴</span></button>
@@ -232,7 +302,10 @@ const state = {
   lyricCache: new Map(),
   playerHadPlayback: false, playerHasTrack: false, playerCollapsed: false,
   cacheEntries: [], cachePage: 1, cachePageSize: 10, cacheAll: false,
+  videoEnabled: true, videoHeights: [360, 480, 720, 1080], videoDefaultHeight: 720, videoMaxHeight: 720,
 };
+// 弹窗播放器的独立状态（与音频播放器互不干扰）
+const vstate = { item: null, height: 720, url: '', reqId: 0, timer: null, startedAt: 0, cached: false };
 
 // 浏览器要求 fetch 的请求头值必须是 ISO-8859-1 字节串；若粘贴 API Key 时
 // 混入中文 / 全角 / 零宽字符，会直接抛 "String contains non ISO-8859-1 code point"。
@@ -273,6 +346,16 @@ function toast(msg, isErr) {
   if (isErr) el.className = 'err';
   $('toast').appendChild(el);
   setTimeout(() => el.remove(), 4200);
+}
+// 把 yt-dlp 的技术报错翻译成人话，原始信息仍保留在括号里便于排查
+function friendlyError(msg) {
+  const s = String(msg || '');
+  let hint = '';
+  if (/429|Too Many Requests/i.test(s)) hint = 'YouTube 返回 429（请求过于频繁），出口 IP 被临时限流，等 1–2 分钟再试即可';
+  else if (/Requested format is not available|No video formats found/i.test(s)) hint = 'YouTube 这次没有返回可用的音视频流（多为出口被限流或需要 PO Token），稍后重试即可';
+  else if (/Sign in to confirm|not a bot/i.test(s)) hint = 'YouTube 要求验证登录态：请更新 cookies，或检查 WARP 出口是否正常';
+  if (!hint) return s;
+  return hint + '（' + s.replace(/\s+/g, ' ').slice(0, 160) + '）';
 }
 function fmtDur(s) {
   if (!s && s !== 0) return '--:--';
@@ -325,6 +408,7 @@ async function loadHealth() {
     $('statusDot').className = 'dot';
     $('statusText').textContent = '服务在线';
     $('backendInfo').textContent = `后端 ${j.download.backend} · yt-dlp ${j.download.ytdlp_version} · ${j.download.ffmpeg_available ? 'MP3 转码可用' : '原始音频流'}`;
+    syncVideoConfig(j.config, j.video);
   } catch (e) {
     $('statusDot').className = 'dot bad';
     $('statusText').textContent = '服务不可用';
@@ -344,7 +428,7 @@ async function doSearch() {
     state.results = j.results || [];
     renderResults();
     if (!state.results.length) toast('没有找到结果');
-  } catch (e) { toast('搜索失败：' + e.message, true); }
+  } catch (e) { toast('搜索失败：' + friendlyError(e.message), true); }
   finally { btn.disabled = false; btn.textContent = '搜索'; }
 }
 
@@ -372,6 +456,7 @@ function renderResults() {
         <div class="actions">
           <button class="primary" data-act="play" data-i="${i}">播放</button>
           <button data-act="dl" data-i="${i}">下载</button>
+          ${state.videoEnabled ? `<button data-act="video" data-i="${i}" title="在线看视频（首次自动缓存）">视频</button>` : ''}
         </div>
       </div>`;
     box.appendChild(div);
@@ -380,6 +465,7 @@ function renderResults() {
     b.onclick = () => {
       const item = state.results[Number(b.dataset.i)];
       if (b.dataset.act === 'dl') directDownload(item);
+      else if (b.dataset.act === 'video') openVideo(item);
       else play(item);
     };
   });
@@ -528,6 +614,167 @@ async function loadLyrics(item, force) {
   }
 }
 
+// ---------------------------------------------------------------- 视频播放（弹窗 + 缓存）
+function allowedHeights() {
+  const max = state.videoMaxHeight || 1080;
+  const list = state.videoHeights.filter(h => h <= max);
+  return list.length ? list : [max];
+}
+function renderVideoQuality() {
+  const sel = $('vQuality');
+  const allowed = allowedHeights();
+  const want = Number(sel.value) || Number(state.videoDefaultHeight) || 720;
+  sel.innerHTML = allowed.map(h => `<option value="${h}">${h}p</option>`).join('');
+  sel.value = allowed.includes(want) ? want : allowed[allowed.length - 1];
+}
+function syncVideoConfig(cfg, video) {
+  if (video && typeof video.enabled === 'boolean') state.videoEnabled = video.enabled;
+  if (cfg && Array.isArray(cfg.video_heights) && cfg.video_heights.length) state.videoHeights = cfg.video_heights;
+  if (cfg && cfg.video_max_height) state.videoMaxHeight = cfg.video_max_height;
+  else if (video && video.max_height) state.videoMaxHeight = video.max_height;
+  if (cfg && cfg.video_default_height) state.videoDefaultHeight = cfg.video_default_height;
+  else if (video && video.default_height) state.videoDefaultHeight = video.default_height;
+  renderVideoQuality();
+}
+function maskVideo(show, text) {
+  $('vMask').classList.toggle('show', !!show);
+  if (text != null) $('vMaskText').textContent = text;
+}
+function vStopTimer() {
+  if (vstate.timer) { clearInterval(vstate.timer); vstate.timer = null; }
+  vstate.startedAt = 0;
+}
+function applyVideoCache(c) {
+  if (!c) return;
+  vstate.cached = !!c.hit;
+  $('vCacheBadge').innerHTML = c.hit
+    ? '<span class="badge hit">已缓存</span>'
+    : '<span class="badge miss">未缓存 · 首次播放自动缓存</span>';
+  $('vSize').textContent = (c.hit && c.size) ? fmtSize(c.size) : '';
+}
+function closeVideo() {
+  const v = $('videoPlayer');
+  v.pause();
+  v.removeAttribute('src');
+  v.load();
+  vStopTimer();
+  vstate.item = null; vstate.url = ''; vstate.reqId++;
+  $('videoModal').classList.remove('open');
+}
+async function openVideo(item, height) {
+  const t = targetOf(item);
+  if (!t) { toast('这条结果缺少视频 ID，无法播放视频', true); return; }
+  const h = Number(height || $('vQuality').value || state.videoDefaultHeight || 720);
+  if (!$('audio').paused) $('audio').pause();
+  vstate.item = item; vstate.height = h; vstate.cached = false; vstate.url = '';
+  $('vTitle').textContent = item.title || '视频';
+  $('vMeta').textContent = [item.channel, fmtDur(item.duration), h + 'p'].filter(Boolean).join(' · ');
+  $('vCacheBadge').innerHTML = '';
+  $('vSize').textContent = '';
+  $('videoModal').classList.add('open');
+  if (allowedHeights().includes(h)) $('vQuality').value = h;
+
+  const url = '/api/video' + keyParam({ ...t, height: h });
+  vstate.url = url;
+  $('vDl').href = url + '&download=true';
+  $('vApiUrl').textContent = new URL(url, location.origin).href;
+
+  const v = $('videoPlayer');
+  v.pause();
+  v.removeAttribute('src');
+  v.load();
+
+  const reqId = ++vstate.reqId;
+  vStopTimer();
+  maskVideo(true, '解析视频信息…');
+  let info = null;
+  try {
+    info = await (await api('/api/video/info' + keyParam({ ...t, height: h }))).json();
+  } catch (e) {
+    if (reqId === vstate.reqId) maskVideo(true, '解析失败：' + friendlyError(e.message));
+    return;
+  }
+  if (reqId !== vstate.reqId) return;
+  if (info.video) {
+    if (!item.title) item.title = info.video.title;
+    if (!item.duration) item.duration = info.video.duration;
+    $('vTitle').textContent = item.title || '视频';
+    $('vMeta').textContent = [item.channel || info.video.channel, fmtDur(item.duration), h + 'p'].filter(Boolean).join(' · ');
+  }
+  applyVideoCache(info.cache);
+
+  if (info.cache && info.cache.hit) {
+    maskVideo(true, '读取本地缓存…');
+    v.src = url; v.load();
+    v.play().catch(() => {});
+    return;
+  }
+
+  // 未缓存：先丢给后台任务，拿到真实进度，再播放（长视频也不会卡住连接）
+  try {
+    const job = await startVideoJob(t, h);
+    if (reqId !== vstate.reqId) return;
+    const done = await waitVideoJob(job.job_id, reqId);
+    if (!done || reqId !== vstate.reqId) return;
+    vstate.cached = true;
+    applyVideoCache({ hit: true, size: (done.result || {}).size });
+    maskVideo(true, '缓存完成，开始播放…');
+    v.src = url; v.load();
+    v.play().catch(() => {});
+    setTimeout(loadCache, 800);
+  } catch (e) {
+    if (reqId === vstate.reqId) maskVideo(true, '视频缓存失败：' + friendlyError(e.message));
+  }
+}
+
+async function startVideoJob(target, height) {
+  const r = await api('/api/video/jobs' + keyParam({}), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...target, height: Number(height) }),
+  });
+  return r.json();
+}
+
+// 轮询任务进度；reqId 变化（关闭弹窗 / 切换清晰度）时立即停止
+async function waitVideoJob(jobId, reqId) {
+  const deadline = Date.now() + 40 * 60 * 1000;
+  while (Date.now() < deadline) {
+    if (reqId !== vstate.reqId) return null;
+    await new Promise(res => setTimeout(res, 1000));
+    if (reqId !== vstate.reqId) return null;
+    const s = await (await api('/api/video/jobs/' + jobId + keyParam({}))).json();
+    if (reqId !== vstate.reqId) return null;
+    if (s.status === 'done') return s;
+    if (s.status === 'error') throw new Error(s.error || '任务失败');
+    const pct = Math.round(s.progress || 0);
+    maskVideo(true, `正在下载并缓存 ${vstate.height}p 视频… ${pct}%${s.message ? '（' + s.message + '）' : ''}`);
+  }
+  throw new Error('缓存超时，请稍后重试');
+}
+
+async function cacheVideoNow() {
+  if (!vstate.item) return;
+  const btn = $('vCacheBtn');
+  const t = targetOf(vstate.item);
+  if (!t) return;
+  const reqId = vstate.reqId;
+  btn.disabled = true; btn.textContent = '缓存中…';
+  try {
+    const job = await startVideoJob(t, vstate.height);
+    const done = await waitVideoJob(job.job_id, reqId);
+    if (!done) { toast('已停止等待，缓存任务仍在后台继续', false); return; }
+    applyVideoCache({ hit: true, size: (done.result || {}).size });
+    toast('视频已缓存到本地');
+    loadCache();
+    if ($('videoPlayer').paused && !$('videoPlayer').currentSrc) maskVideo(true, '缓存完成，点击下方播放按钮开始观看');
+  } catch (e) {
+    toast('缓存失败：' + friendlyError(e.message), true);
+  } finally {
+    btn.disabled = false; btn.textContent = '缓存到本地';
+  }
+}
+
 function directDownload(item) {
   const t = targetOf(item);
   const url = '/api/music' + keyParam({ ...t, bitrate: $('bitrate').value, download: 'true' });
@@ -627,17 +874,26 @@ function renderCachePage() {
   state.cachePage = Math.min(Math.max(1, state.cachePage), totalPages);
   const start = (state.cachePage - 1) * state.cachePageSize;
   const pageItems = entries.slice(start, start + state.cachePageSize);
-  list.innerHTML = '<table><thead><tr><th>标题</th><th>码率</th><th>大小</th><th>最近使用</th><th></th></tr></thead><tbody>' +
-    pageItems.map(e => `<tr>
-      <td>${esc(e.title || e.video_id)}</td>
-      <td>${e.bitrate} k / ${esc(e.codec)}${esc(e.ext)}</td>
+  list.innerHTML = '<table><thead><tr><th>标题</th><th>规格</th><th>大小</th><th>最近使用</th><th></th></tr></thead><tbody>' +
+    pageItems.map(e => {
+      const isVideo = e.kind === 'video';
+      const spec = isVideo ? `${e.bitrate}p · ${esc(e.ext)}` : `${e.bitrate} kbps · ${esc(e.ext)}`;
+      return `<tr>
+      <td><span class="badge ${isVideo ? 'vid' : ''}">${isVideo ? '视频' : '音频'}</span> ${esc(e.title || e.video_id)}</td>
+      <td>${spec}</td>
       <td>${fmtSize(e.size)}</td>
       <td>${new Date(e.last_access * 1000).toLocaleString('zh-CN', { hour12: false })}</td>
-      <td><button data-key="${esc(e.key)}" data-id="${esc(e.video_id)}">播放</button></td>
-    </tr>`).join('') + '</tbody></table>';
+      <td><button data-kind="${isVideo ? 'video' : 'audio'}" data-key="${esc(e.key)}" data-id="${esc(e.video_id)}" data-h="${e.bitrate}">${isVideo ? '看视频' : '播放'}</button></td>
+    </tr>`;
+    }).join('') + '</tbody></table>';
   list.querySelectorAll('button[data-id]').forEach(b => {
     b.onclick = () => {
-      const item = { id: b.dataset.id, title: b.closest('tr').children[0].textContent, channel: '本地缓存', duration: null };
+      const title = b.closest('tr').children[0].textContent.replace(/^(视频|音频)\s*/, '').trim();
+      if (b.dataset.kind === 'video') {
+        openVideo({ id: b.dataset.id, title, channel: '本地缓存', duration: null }, Number(b.dataset.h));
+        return;
+      }
+      const item = { id: b.dataset.id, title, channel: '本地缓存', duration: null };
       const url = '/api/music' + keyParam({ video_id: b.dataset.id, bitrate: $('bitrate').value });
       setNow(item, 'HIT', url);
       $('audio').src = url; $('audio').play().catch(() => {});
@@ -648,12 +904,17 @@ function renderCachePage() {
 async function loadCache() {
   try {
     const j = await (await api('/api/cache' + keyParam({}))).json();
+    const vs = j.video || {};
     $('cacheStats').innerHTML = `
-      <div class="stat"><div class="v">${j.count}</div><div class="k">缓存曲目</div></div>
-      <div class="stat"><div class="v">${j.total_mb}</div><div class="k">占用 MB</div></div>
-      <div class="stat"><div class="v">${fmtLimit(j.limit_mb)}</div><div class="k">上限</div></div>
+      <div class="stat"><div class="v">${j.count}</div><div class="k">音频</div></div>
+      <div class="stat"><div class="v">${vs.count || 0}</div><div class="k">视频</div></div>
+      <div class="stat"><div class="v">${j.total_mb}</div><div class="k">音频占用 MB</div></div>
+      <div class="stat"><div class="v">${vs.total_mb || 0}</div><div class="k">视频占用 MB</div></div>
+      <div class="stat"><div class="v">${fmtLimit(j.limit_mb)}</div><div class="k">音频上限</div></div>
       <div class="stat"><div class="v">${j.ttl_seconds ? Math.round(j.ttl_seconds / 86400) + ' 天' : '永久'}</div><div class="k">有效期</div></div>`;
-    state.cacheEntries = Array.isArray(j.entries) ? j.entries : [];
+    const audio = (Array.isArray(j.entries) ? j.entries : []).map(e => ({ ...e, kind: 'audio' }));
+    const video = (Array.isArray(j.video_entries) ? j.video_entries : []).map(e => ({ ...e, kind: 'video' }));
+    state.cacheEntries = audio.concat(video).sort((a, b) => (b.last_access || 0) - (a.last_access || 0));
     renderCachePage();
   } catch (e) { toast('读取缓存失败：' + e.message, true); }
 }
@@ -662,10 +923,12 @@ $('searchBtn').onclick = doSearch;
 $('query').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
 $('refreshCache').onclick = () => { state.cachePage = 1; loadCache(); };
 $('clearCache').onclick = async () => {
-  if (!confirm('确定清空所有本地缓存音频吗？')) return;
+  if (!confirm('确定清空所有本地缓存（音频 + 视频）吗？')) return;
   try {
     const j = await (await api('/api/cache' + keyParam({}), { method: 'DELETE' })).json();
-    toast('已清理 ' + j.removed + ' 条缓存'); state.cachePage = 1; loadCache();
+    const v = await (await api('/api/video/cache' + keyParam({}), { method: 'DELETE' })).json();
+    toast(`已清理 ${j.removed} 条音频、${v.removed} 个视频缓存`);
+    state.cachePage = 1; loadCache();
   } catch (e) { toast('清理失败：' + e.message, true); }
 };
 // 支持 ?key=xxx 直达链接：自动填入并记住，随后从地址栏抹掉密钥避免泄露
@@ -715,6 +978,8 @@ const TESTS = [
     fmt: (r, j) => `${(j.video || {}).title || '-'} · 缓存 ${j.cache && j.cache.hit ? 'HIT' : 'MISS'}` },
   { name: '缓存探测（纯本地）', url: () => '/api/cache/lookup' + keyParam({ video_id: 'dQw4w9WgXcQ', bitrate: TEST_BR }), read: 'json',
     fmt: (r, j) => j.hit ? 'HIT · 本地已有该码率音频' : 'MISS · 未缓存' },
+  { name: '视频缓存（纯本地）', url: () => '/api/video/lookup' + keyParam({ video_id: 'dQw4w9WgXcQ', height: 720 }), read: 'json',
+    fmt: (r, j) => j.hit ? `HIT · ${fmtSize((j.entry || {}).size || 0)} · ${j.height}p` : 'MISS · 该视频尚未缓存视频' },
   { name: '同步歌词（字幕）', url: () => '/api/lyrics' + keyParam({ video_id: 'dQw4w9WgXcQ', lang: 'auto' }), read: 'json',
     fmt: (r, j) => `${j.line_count || 0} 行 · ${j.language_label || j.language || '无字幕'}${j.cache_hit ? ' · 缓存' : ''}` },
   { name: '音频 Range / 206', url: () => '/api/music' + keyParam({ video_id: 'dQw4w9WgXcQ', bitrate: TEST_BR }),
@@ -797,6 +1062,41 @@ $('audio').addEventListener('ended', () => {
 });
 $('playerToggle').onclick = collapsePlayer;
 $('playerMini').onclick = expandPlayer;
+
+// 弹窗播放器交互
+$('vClose').onclick = closeVideo;
+$('vCacheBtn').onclick = cacheVideoNow;
+$('vCopy').onclick = async () => {
+  if (!vstate.url) return;
+  const text = new URL(vstate.url, location.origin).href;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('已复制视频直链（含 API Key），可直接给播放器或程序使用');
+  } catch (e) { toast('复制失败，请手动选择下方链接：' + e.message, true); }
+};
+$('vQuality').addEventListener('change', () => {
+  if (!vstate.item) return;
+  openVideo(vstate.item, Number($('vQuality').value));
+});
+$('videoModal').addEventListener('click', e => { if (e.target.id === 'videoModal') closeVideo(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('videoModal').classList.contains('open')) closeVideo();
+});
+['loadedmetadata', 'loadeddata', 'canplay', 'playing'].forEach(evt => {
+  $('videoPlayer').addEventListener(evt, () => {
+    vStopTimer();
+    maskVideo(false);
+    if (!vstate.cached) {
+      vstate.cached = true;
+      applyVideoCache({ hit: true });
+      setTimeout(loadCache, 1500);
+    }
+  });
+});
+$('videoPlayer').addEventListener('error', () => {
+  vStopTimer();
+  maskVideo(true, '视频加载失败：可能是源不可下载、超出时长/大小上限，或服务端下载出错。请关闭后重试。');
+});
 $('lyricLang').addEventListener('change', () => {
   const item = { id: state.lyricVideoId, title: $('nowTitle').textContent };
   loadLyrics(item, true);
@@ -819,7 +1119,17 @@ $('dlLocal').onclick = () => {
 $('testBlocked').onclick = async () => { renderTests(); await runTestAt(TESTS.length - 1, false); };
 
 renderTests();
-loadHealth(); loadCache();
+loadHealth().then(() => {
+  const p = new URLSearchParams(location.search);
+  // 深链：/?q=关键词 直接出搜索结果；/?video=<11 位 ID>&height=720 直接打开视频弹窗
+  const q0 = p.get('q');
+  if (q0) { $('query').value = q0; doSearch(); }
+  const vid = p.get('video') || p.get('vid');
+  if (!vid) return;
+  const h = Number(p.get('height') || 0);
+  openVideo({ id: vid, title: '', duration: null }, h > 0 ? h : undefined);
+});
+loadCache();
 </script>
 </body>
 </html>
