@@ -721,7 +721,10 @@ async function pollBgJob(jobId) {
   }
   if (s.status === 'done') {
     bgJobs.delete(jobId); bgSave(); bgRender();
-    toast(`《${job.title}》${job.height}p 已缓存好，下次点开直接播`);
+    // 弹窗正在等这个任务时由弹窗自己给反馈，避免重复提示
+    if (!$('videoModal').classList.contains('open')) {
+      toast(`《${job.title}》${job.height}p 已缓存好，下次点开直接播`);
+    }
     loadCache();
     return;
   }
