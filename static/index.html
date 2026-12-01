@@ -133,6 +133,20 @@
   .modal-foot a:hover { border-color: var(--primary); }
   .api-box { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 10px; background: var(--surface-2); font-size: 12px; color: var(--muted); line-height: 1.8; }
   .api-box code { display: block; margin-top: 4px; word-break: break-all; color: var(--text); }
+  /* 后台预缓存指示：点开视频即入队，关掉弹窗也在下 */
+  .bg-jobs { position: fixed; right: 16px; bottom: 96px; z-index: 40; width: 258px; display: none;
+             background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+             box-shadow: 0 10px 30px rgba(0,0,0,.14); padding: 10px 12px; font-size: 12px; }
+  .bg-jobs.on { display: block; }
+  .bg-jobs .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); animation: bgpulse 1.4s ease-in-out infinite; }
+  @keyframes bgpulse { 0%,100% { opacity: .35 } 50% { opacity: 1 } }
+  .bg-jobs h4 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .bg-jobs .item { margin-bottom: 8px; }
+  .bg-jobs .item:last-child { margin-bottom: 0; }
+  .bg-jobs .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+  .bg-jobs .bar { height: 4px; border-radius: 3px; background: var(--border); margin-top: 5px; overflow: hidden; }
+  .bg-jobs .bar > i { display: block; height: 100%; width: 0; background: var(--primary); transition: width .4s; }
+  @media (max-width: 620px) { .bg-jobs { right: 10px; left: 10px; width: auto; bottom: 88px; } }
   @media (max-width: 860px) {
     .player { grid-template-columns: 1fr; }
     .lyrics-panel { border-left: 0; border-top: 1px solid var(--border); padding-left: 0; padding-top: 12px; }
@@ -291,6 +305,10 @@
   </div>
 </div>
 <div class="toast" id="toast"></div>
+<div class="bg-jobs" id="bgJobs">
+  <h4><i class="dot" aria-hidden="true"></i>后台缓存中</h4>
+  <div id="bgJobsList"></div>
+</div>
 <button class="player-mini" id="playerMini" title="展开播放器"><span aria-hidden="true">♪</span><span class="mini-title" id="miniTitle">播放器</span><span aria-hidden="true">▴</span></button>
 
 <script>
@@ -652,6 +670,85 @@ function applyVideoCache(c) {
     : '<span class="badge miss">未缓存 · 首次播放自动缓存</span>';
   $('vSize').textContent = (c.hit && c.size) ? fmtSize(c.size) : '';
 }
+// ---------------------------------------------------------------- 后台预缓存
+// 点开视频就把缓存任务丢给服务端，弹窗关掉 / 页面刷新都不影响：任务在服务器线程池里
+// 继续按 MUSIC_VIDEO_BG_RATELIMIT 限速慢跑，下次点开同一清晰度直接命中本地文件。
+const BG_KEY = 'mp3api.bgjobs';
+const bgJobs = new Map();   // jobId -> { title, height, target, pct, started }
+
+function bgSave() {
+  try {
+    localStorage.setItem(BG_KEY, JSON.stringify([...bgJobs].map(([id, j]) => ({
+      id, title: j.title, height: j.height, target: j.target, started: j.started,
+    }))));
+  } catch (_) {}
+}
+function bgRender() {
+  const box = $('bgJobs'), list = $('bgJobsList');
+  if (!box || !list) return;
+  if (!bgJobs.size) { box.classList.remove('on'); list.innerHTML = ''; return; }
+  box.classList.add('on');
+  list.innerHTML = '';
+  for (const [, j] of bgJobs) {
+    const item = document.createElement('div');
+    item.className = 'item';
+    const t = document.createElement('div');
+    t.className = 't';
+    t.textContent = `${j.title || '视频'} · ${j.height}p · ${j.pct || 0}%`;
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    const fill = document.createElement('i');
+    fill.style.width = Math.max(2, Math.min(100, j.pct || 0)) + '%';
+    bar.appendChild(fill);
+    item.appendChild(t); item.appendChild(bar);
+    list.appendChild(item);
+  }
+}
+function trackBgJob(jobId, target, height, title) {
+  if (!jobId) return;
+  bgJobs.set(jobId, { title: title || '视频', height: Number(height), target, pct: 1, started: Date.now() });
+  bgSave(); bgRender(); pollBgJob(jobId);
+}
+async function pollBgJob(jobId) {
+  const job = bgJobs.get(jobId);
+  if (!job) return;
+  let s = null;
+  try {
+    s = await (await api('/api/video/jobs/' + jobId + keyParam({}))).json();
+  } catch (_) {
+    // 404 说明服务重启 / 任务过期，直接放弃，避免无限重试
+    bgJobs.delete(jobId); bgSave(); bgRender(); return;
+  }
+  if (s.status === 'done') {
+    bgJobs.delete(jobId); bgSave(); bgRender();
+    toast(`《${job.title}》${job.height}p 已缓存好，下次点开直接播`);
+    loadCache();
+    return;
+  }
+  if (s.status === 'error') {
+    bgJobs.delete(jobId); bgSave(); bgRender();
+    toast(`《${job.title}》缓存失败：${friendlyError(s.error)}`, true);
+    return;
+  }
+  job.pct = Math.round(s.progress || 0);
+  bgSave(); bgRender();
+  setTimeout(() => pollBgJob(jobId), 4000);
+}
+// 刷新页面后把上次没下完的任务接回来继续轮询
+function bgRestore() {
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem(BG_KEY) || '[]'); } catch (_) { saved = []; }
+  if (!Array.isArray(saved)) saved = [];
+  const now = Date.now();
+  for (const it of saved) {
+    if (!it || !it.id) continue;
+    if (now - (it.started || 0) > 12 * 3600 * 1000) continue;   // 超过 12 小时不再追
+    bgJobs.set(it.id, { title: it.title, height: it.height, target: it.target, pct: 0, started: it.started || now });
+    pollBgJob(it.id);
+  }
+  bgSave(); bgRender();
+}
+
 function closeVideo() {
   const v = $('videoPlayer');
   v.pause();
@@ -660,6 +757,7 @@ function closeVideo() {
   vStopTimer();
   vstate.item = null; vstate.url = ''; vstate.reqId++;
   $('videoModal').classList.remove('open');
+  if (bgJobs.size) toast('缓存已转入后台，关掉页面也会下完，下次点开直接播');
 }
 async function openVideo(item, height) {
   const t = targetOf(item);
@@ -694,6 +792,17 @@ async function openVideo(item, height) {
     if (reqId === vstate.reqId) maskVideo(true, '解析失败：' + friendlyError(e.message));
     return;
   }
+  // 未缓存就先丢给后台（限速慢跑）：即使马上关掉弹窗，任务也会继续下完
+  let jobId = null;
+  if (!(info.cache && info.cache.hit)) {
+    try {
+      const job = await startVideoJob(t, h, true);
+      jobId = job.job_id;
+      trackBgJob(jobId, t, h, (info.video || {}).title || item.title);
+    } catch (e) {
+      if (reqId === vstate.reqId) maskVideo(true, '缓存任务创建失败：' + friendlyError(e.message));
+    }
+  }
   if (reqId !== vstate.reqId) return;
   if (info.video) {
     if (!item.title) item.title = info.video.title;
@@ -710,11 +819,11 @@ async function openVideo(item, height) {
     return;
   }
 
-  // 未缓存：先丢给后台任务，拿到真实进度，再播放（长视频也不会卡住连接）
+  // 未缓存：任务已在上面入队，这里只负责把真实进度显示出来
   try {
-    const job = await startVideoJob(t, h);
+    if (!jobId) jobId = (await startVideoJob(t, h, false)).job_id;
     if (reqId !== vstate.reqId) return;
-    const done = await waitVideoJob(job.job_id, reqId);
+    const done = await waitVideoJob(jobId, reqId);
     if (!done || reqId !== vstate.reqId) return;
     vstate.cached = true;
     applyVideoCache({ hit: true, size: (done.result || {}).size });
@@ -727,11 +836,11 @@ async function openVideo(item, height) {
   }
 }
 
-async function startVideoJob(target, height) {
+async function startVideoJob(target, height, background) {
   const r = await api('/api/video/jobs' + keyParam({}), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...target, height: Number(height) }),
+    body: JSON.stringify({ ...target, height: Number(height), background: !!background }),
   });
   return r.json();
 }
@@ -761,7 +870,8 @@ async function cacheVideoNow() {
   const reqId = vstate.reqId;
   btn.disabled = true; btn.textContent = '缓存中…';
   try {
-    const job = await startVideoJob(t, vstate.height);
+    const job = await startVideoJob(t, vstate.height, false);
+    trackBgJob(job.job_id, t, vstate.height, (vstate.item || {}).title);
     const done = await waitVideoJob(job.job_id, reqId);
     if (!done) { toast('已停止等待，缓存任务仍在后台继续', false); return; }
     applyVideoCache({ hit: true, size: (done.result || {}).size });
@@ -1130,6 +1240,7 @@ loadHealth().then(() => {
   openVideo({ id: vid, title: '', duration: null }, h > 0 ? h : undefined);
 });
 loadCache();
+bgRestore();   // 刷新页面后继续跟踪上次没下完的后台缓存任务
 </script>
 </body>
 </html>

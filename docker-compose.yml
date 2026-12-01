@@ -3,10 +3,10 @@
 services:
   music-mp3-api:
     # 用官方预构建镜像；如需本地构建，把 image 换成 build: .
-    image: ghcr.io/joe12801/music-mp3-api:1.3.0
-    # image: joe1280/music-mp3-api:1.3.0
+    image: ghcr.io/joe12801/music-mp3-api:1.3.1
+    # image: joe1280/music-mp3-api:1.3.1
     # 国内服务器可换成阿里云 ACR（华南3·广州）：
-    # image: crpi-wv2uaegt8g2y0g3c.cn-guangzhou.personal.cr.aliyuncs.com/joeloveqt-project/music-mp3-api:1.3.0
+    # image: crpi-wv2uaegt8g2y0g3c.cn-guangzhou.personal.cr.aliyuncs.com/joeloveqt-project/music-mp3-api:1.3.1
     container_name: music-mp3-api
     restart: unless-stopped
     ports:

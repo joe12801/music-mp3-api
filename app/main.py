@@ -32,7 +32,7 @@ from .downloader import (
 from .jobs import JobManager
 from .lyrics import get_lyrics
 from .security import InvalidTarget, Target, build_target, safe_filename
-from .video import VIDEO_CODEC, VideoDownloader, VideoResult, normalize_height
+from .video import VIDEO_CODEC, VideoDownloader, VideoResult, normalize_height, parse_rate
 
 try:  # 可选依赖，用于读取 .env
     from dotenv import load_dotenv
@@ -66,8 +66,13 @@ def _worker(target: Target, bitrate: int, progress_cb: Callable[[float, str], No
     return downloader.get_audio(target, bitrate, progress_cb)
 
 
-def _video_worker(target: Target, height: int, progress_cb: Callable[[float, str], None]) -> VideoResult:
-    return video_downloader.get_video(target, height, progress_cb)
+def _video_worker(
+    target: Target,
+    height: int,
+    progress_cb: Callable[[float, str], None],
+    ratelimit: int | None = None,
+) -> VideoResult:
+    return video_downloader.get_video(target, height, progress_cb, ratelimit)
 
 
 jobs = JobManager(settings, _worker)
@@ -352,6 +357,7 @@ def health():
             "video_default_height": settings.video_default_height,
             "video_max_duration_sec": settings.video_max_duration_sec,
             "video_max_file_mb": settings.video_max_file_mb,
+            "video_bg_ratelimit": settings.video_bg_ratelimit,
         },
         "jobs": {
             "tracked": len(jobs.list(limit=1000)),
@@ -541,6 +547,10 @@ class VideoJobRequest(BaseModel):
     q: str | None = Field(default=None, description="搜索关键词")
     video_id: str | None = Field(default=None, description="11 位视频 ID")
     height: int | None = Field(default=None, description="清晰度上限：360 / 480 / 720 / 1080")
+    background: bool = Field(
+        default=False,
+        description="后台预缓存：按 MUSIC_VIDEO_BG_RATELIMIT 限速慢跑，关掉页面也会继续下完",
+    )
 
 
 @app.post(
@@ -556,7 +566,12 @@ def api_create_video_job(
 ):
     h = valid_height(body.height)
     target = make_target(body.url, body.q, body.video_id)
-    return video_jobs.submit(target, h).as_dict()
+    extra = None
+    if body.background:
+        rate = parse_rate(settings.video_bg_ratelimit)
+        if rate:
+            extra = {"ratelimit": rate}
+    return video_jobs.submit(target, h, extra).as_dict()
 
 
 @app.get("/api/video/jobs/{job_id}", tags=["video"], summary="查询视频缓存任务进度")

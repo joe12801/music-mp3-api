@@ -1,6 +1,6 @@
 # Music MP3 API · 第三方接入文档
 
-> **版本** 1.3.0 ｜ **协议** HTTP/1.1 ｜ **数据格式** JSON（`UTF-8`）/ 音频、视频二进制 ｜ **更新** 2026-12-01
+> **版本** 1.3.1 ｜ **协议** HTTP/1.1 ｜ **数据格式** JSON（`UTF-8`）/ 音频、视频二进制 ｜ **更新** 2026-12-01
 >
 > Music MP3 API 提供「搜索 → 解析 → 提取 MP3 → 本地缓存」的一站式音频接口，以及「按清晰度缓存 MP4 → 直链播放」的视频接口。除 `/api/music`、`/api/video` 与任务产物下载返回二进制外，其余接口均返回 JSON。
 
@@ -548,6 +548,10 @@ curl -X DELETE "$BASE/api/cache?key=9364247aab997569244b"
 | 网页 / App 内播放 | `GET /api/video/info` 看缓存 → 未命中则 `POST /api/video/jobs` 建任务并轮询进度 → 完成后 `<video src="/api/video?...">` 秒开 |
 | 外部播放器 / 脚本 / 下载工具 | 直接 `GET /api/video?...`，一次请求拿到 MP4；同档位二次请求直接 HIT |
 
+后台预缓存（`background: true`）：任务按 `MUSIC_VIDEO_BG_RATELIMIT`（默认 `4M`）限速下载，适合"点开就存、不着急"的场景——客户端断开、页面关闭都不会中断任务。
+
+限制：单段视频时长默认 **6 小时**（`MUSIC_VIDEO_MAX_DURATION_SEC=21600`，设 `0` 不限）、单文件默认 4 GB（`MUSIC_VIDEO_MAX_FILE_MB`），超限返回 `413`；同一清晰度同时只跑 1 个下载（`MUSIC_VIDEO_MAX_CONCURRENT`），其余请求排队复用同一份产物。
+
 #### 4.13.1 `GET /api/video` — 获取视频 ★ 主接口
 
 | 参数 | 类型 | 必填 | 说明 |
@@ -587,9 +591,20 @@ curl "$BASE/api/video/info?video_id=dQw4w9WgXcQ&height=720"
 
 #### 4.13.3 `POST /api/video/jobs` — 创建视频缓存任务
 
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `url` / `q` / `video_id` | string | 三选一 | 与音频接口一致 |
+| `height` | int | 否 | 清晰度上限，不传用服务端默认 |
+| `background` | bool | 否 | `true` = 后台预缓存：按 `MUSIC_VIDEO_BG_RATELIMIT` 限速，关掉客户端也会下完；任务参数里会带 `ratelimit`（字节/秒） |
+
 ```bash
+# 普通任务（全速，适合"我现在就要看"）
 curl -X POST "$BASE/api/video/jobs" -H "Content-Type: application/json" \
   -d '{"video_id":"dQw4w9WgXcQ","height":1080}'
+
+# 后台预缓存（限速 4 MB/s，断开连接不中断）
+curl -X POST "$BASE/api/video/jobs" -H "Content-Type: application/json" \
+  -d '{"video_id":"dQw4w9WgXcQ","height":720,"background":true}'
 ```
 
 ```json
@@ -810,7 +825,7 @@ console.log(probe.status, probe.headers.get("X-Cache"), probe.headers.get("Conte
 |---|---|
 | 实时 OpenAPI 3.x | `GET {BASE_URL}/openapi.json`（**以此为准**） |
 | 交互式文档 | `GET {BASE_URL}/docs` |
-| 仓库静态快照 | `docs/openapi.json`（v1.3.0 快照，可导入 Postman / Apifox / 代码生成器） |
+| 仓库静态快照 | `docs/openapi.json`（v1.3.1 快照，可导入 Postman / Apifox / 代码生成器） |
 
 FastAPI 自动生成规格，`/api/health` 无需认证即可探活。注意 `DELETE /api/cache`、`/downloads/*` 等管理/静态能力不全部体现在规格中，调用前请与部署方确认开放范围。
 
@@ -820,6 +835,7 @@ FastAPI 自动生成规格，`/api/health` 无需认证即可探活。注意 `DE
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| 1.3.1 | 2026-12-01 | 视频时长上限默认改为 6 小时（`MUSIC_VIDEO_MAX_DURATION_SEC=21600`，`0` = 不限）；体积上限改进为**下载途中**即中断（`max_filesize` + 进度钩子），放开时长也不会先拉完再丢弃 |
 | 1.3.0 | 2026-12-01 | 新增视频接口：`/api/video`、`/api/video/info`、`/api/video/jobs`、`/api/video/lookup`、`DELETE /api/video/cache`；MP4 优先 h264+aac、faststart 重封装、独立视频缓存；演示页支持在线看视频与复制直链 |
 | 1.2.0 | 2026-11-20 | 歌词接口新增 LRCLIB 兜底；YouTube 无字幕时按标题/歌手/时长匹配同步歌词 |
 | 1.1.0 | 2026-11-20 | 新增 `GET /api/lyrics` 同步歌词接口与演示页逐行高亮播放器 |

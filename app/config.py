@@ -186,6 +186,7 @@ class Settings:
     video_default_height: int
     video_max_duration_sec: int
     video_max_concurrent: int
+    video_bg_ratelimit: str
 
     # 下载
     max_concurrent_downloads: int
@@ -299,8 +300,11 @@ def get_settings() -> Settings:
         video_max_height=video_max_height,
         # 不传 height 时的默认清晰度：默认 720p，兼顾清晰度与首次下载耗时
         video_default_height=video_default_height,
-        video_max_duration_sec=max(0, _int("MUSIC_VIDEO_MAX_DURATION_SEC", 3600)),
+        # 6 小时：长剧集 / 演唱会 / 合集都能覆盖，0 = 完全不限制
+        video_max_duration_sec=max(0, _int("MUSIC_VIDEO_MAX_DURATION_SEC", 21600)),
         video_max_concurrent=max(1, _int("MUSIC_VIDEO_MAX_CONCURRENT", 1)),
+        # 后台预缓存限速（如 4M / 500K / 0=不限）：点开视频就入队，慢慢下，不抢带宽
+        video_bg_ratelimit=_str("MUSIC_VIDEO_BG_RATELIMIT", "4M"),
         max_concurrent_downloads=max(1, _int("MUSIC_MAX_CONCURRENT_DOWNLOADS", 2)),
         ytdlp_timeout=max(5, _int("MUSIC_YTDLP_TIMEOUT", 60)),
         ytdlp_retries=max(0, _int("MUSIC_YTDLP_RETRIES", 3)),

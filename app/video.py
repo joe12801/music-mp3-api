@@ -48,6 +48,25 @@ _SKIP_SUFFIXES = {".part", ".ytdl", ".temp", ".tmp", ".info.json", ".description
 VIDEO_CODEC = "mp4"
 
 
+def parse_rate(text: str | None) -> int:
+    """把 ``4M`` / ``500K`` / ``0`` 解析成字节/秒；0 或无法解析表示不限速。"""
+    if not text:
+        return 0
+    s = str(text).strip().lower().replace(" ", "")
+    if not s or s in {"0", "none", "off", "unlimited", "no"}:
+        return 0
+    mult = 1
+    for suffix, factor in (("k", 1024), ("m", 1024 ** 2), ("g", 1024 ** 3)):
+        if s.endswith(suffix):
+            mult = factor
+            s = s[:-1]
+            break
+    try:
+        return max(0, int(float(s) * mult))
+    except ValueError:
+        return 0
+
+
 def video_format_selector(height: int | None) -> str:
     """按浏览器兼容性排序的格式表达式。
 
@@ -123,6 +142,7 @@ class VideoDownloader:
         target,
         height: int | None = None,
         progress_cb: ProgressCB = None,
+        ratelimit: int | None = None,
     ) -> VideoResult:
         height = normalize_height(height, self.settings)
 
@@ -160,7 +180,7 @@ class VideoDownloader:
                 _emit(progress_cb, 10, "开始下载视频")
                 with tempfile.TemporaryDirectory(prefix="music-video-") as tmp:
                     tmpdir = Path(tmp)
-                    src = self._download(info, height, tmpdir, progress_cb)
+                    src = self._download(info, height, tmpdir, progress_cb, ratelimit)
                     src = self._finalize(src, tmpdir)
                     size = src.stat().st_size
                     limit = self.settings.video_max_file_bytes
@@ -175,15 +195,20 @@ class VideoDownloader:
 
     # ------------------------------------------------------------ 下载
     def _download(
-        self, info: dict, height: int, tmpdir: Path, progress_cb: ProgressCB
+        self,
+        info: dict,
+        height: int,
+        tmpdir: Path,
+        progress_cb: ProgressCB,
+        ratelimit: int | None = None,
     ) -> Path:
         vid = info["id"]
         url = info.get("webpage_url") or f"https://www.youtube.com/watch?v={vid}"
         outtmpl = str(tmpdir / f"{vid}.%(ext)s")
         if self.backend == "python":
-            self._py_download(url, height, outtmpl, progress_cb)
+            self._py_download(url, height, outtmpl, progress_cb, ratelimit)
         else:
-            self._cli_download(url, height, outtmpl, progress_cb)
+            self._cli_download(url, height, outtmpl, progress_cb, ratelimit)
         return self._find_produced(tmpdir, vid)
 
     def _find_produced(self, tmpdir: Path, vid: str) -> Path:
@@ -241,13 +266,24 @@ class VideoDownloader:
         logger.warning("视频重封装失败（保留原文件）：%s", " / ".join(detail))
         return src
 
-    def _py_download(self, url: str, height: int, outtmpl: str, progress_cb: ProgressCB) -> None:
+    def _py_download(
+        self, url: str, height: int, outtmpl: str, progress_cb: ProgressCB,
+        ratelimit: int | None = None,
+    ) -> None:
         import yt_dlp
+
+        limit = self.settings.video_max_file_bytes
 
         def hook(d: dict) -> None:
             if d.get("status") == "downloading":
                 total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
                 done = d.get("downloaded_bytes") or 0
+                # 体积上限在下载途中就检查：放开时长上限后，避免把几十 GB 拉完才丢弃
+                if limit and done > limit:
+                    raise FileTooLarge(
+                        f"视频已下载 {done / 1024 / 1024:.0f}MB，超过单文件上限 "
+                        f"{limit / 1024 / 1024:.0f}MB（MUSIC_VIDEO_MAX_FILE_MB），已中止"
+                    )
                 pct = 10 + (done / total * 75 if total else 0)
                 _emit(progress_cb, min(pct, 80), f"下载视频 {done / 1024 / 1024:.1f} MB")
             elif d.get("status") == "finished":
@@ -264,9 +300,17 @@ class VideoDownloader:
                 "progress_hooks": [hook],
             }
         )
+        if limit:
+            # 已知文件大小时直接由 yt-dlp 在开盘前拒绝，省一次无用下载
+            opts["max_filesize"] = limit
+        if ratelimit:
+            # 后台预缓存限速：点开就排队慢慢下，不抢正在播放的带宽
+            opts["ratelimit"] = ratelimit
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([url])
+        except FileTooLarge:
+            raise
         except Exception as exc:
             if opts.get("cookiefile") and cookie_problem(exc):
                 logger.warning("带 cookies 下载视频失败（%s），改用匿名请求重试", exc)
@@ -279,15 +323,21 @@ class VideoDownloader:
                     raise DownloadError(f"视频下载失败：{retry_exc}") from retry_exc
             raise DownloadError(f"视频下载失败：{exc}") from exc
 
-    def _cli_download(self, url: str, height: int, outtmpl: str, progress_cb: ProgressCB) -> None:
+    def _cli_download(
+        self, url: str, height: int, outtmpl: str, progress_cb: ProgressCB,
+        ratelimit: int | None = None,
+    ) -> None:
         exe = find_cli()
         if not exe:
             raise DependencyMissing("未找到 yt-dlp 命令行")
         opts = _base_opts(self.settings)
 
         def build(opts_used: dict) -> list[str]:
+            limit = self.settings.video_max_file_bytes
             return [
                 exe, *_cli_common_args(self.settings, opts_used), "--no-progress",
+                *(["--max-filesize", str(limit)] if limit else []),
+                *(["--limit-rate", str(ratelimit)] if ratelimit else []),
                 "-f", video_format_selector(height),
                 "--merge-output-format", "mp4",
                 "-o", outtmpl, url,

@@ -6,7 +6,7 @@ LABEL org.opencontainers.image.title="Music MP3 API" \
       org.opencontainers.image.source="https://github.com/joe12801/music-mp3-api" \
       org.opencontainers.image.documentation="https://github.com/joe12801/music-mp3-api/blob/main/docs/DOCKER.md" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.version="1.3.0"
+      org.opencontainers.image.version="1.3.1"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

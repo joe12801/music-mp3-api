@@ -1,6 +1,6 @@
 # Music MP3 API
 
-> GitHub: <https://github.com/joe12801/music-mp3-api> ｜ License: [MIT](LICENSE) ｜ CI: [![CI](https://github.com/joe12801/music-mp3-api/actions/workflows/ci.yml/badge.svg)](https://github.com/joe12801/music-mp3-api/actions/workflows/ci.yml) ｜ Docker: [![Docker](https://github.com/joe12801/music-mp3-api/actions/workflows/docker.yml/badge.svg)](https://github.com/joe12801/music-mp3-api/actions/workflows/docker.yml) ｜ 版本 `1.3.0`
+> GitHub: <https://github.com/joe12801/music-mp3-api> ｜ License: [MIT](LICENSE) ｜ CI: [![CI](https://github.com/joe12801/music-mp3-api/actions/workflows/ci.yml/badge.svg)](https://github.com/joe12801/music-mp3-api/actions/workflows/ci.yml) ｜ Docker: [![Docker](https://github.com/joe12801/music-mp3-api/actions/workflows/docker.yml/badge.svg)](https://github.com/joe12801/music-mp3-api/actions/workflows/docker.yml) ｜ 版本 `1.3.1`
 
 一个本地自建的音乐音频 / 视频接口：用户给一个关键词或 YouTube 链接，服务用 **yt-dlp** 拉取最佳音轨、用 **ffmpeg** 提取/转码成 MP3 返回，并把结果写入本地缓存；同样的请求再次调用时直接读缓存返回，不再联网、不再转码。同一个服务还提供**视频接口**：按清晰度下载 MP4、缓存到本地，可直接在网页里看，也可以把直链丢给 VLC / Infuse / 电视盒子或你自己的程序。
 
@@ -122,14 +122,14 @@ python run.py                  :: 也可直接双击 start.bat
 
 ```bash
 # 直接拉官方镜像（三处仓库是同一份镜像，digest 相同）
-#   GHCR         ghcr.io/joe12801/music-mp3-api:1.3.0
-#   Docker Hub   joe1280/music-mp3-api:1.3.0
-#   阿里云 ACR    crpi-wv2uaegt8g2y0g3c.cn-guangzhou.personal.cr.aliyuncs.com/joeloveqt-project/music-mp3-api:1.3.0   ← 国内更快
+#   GHCR         ghcr.io/joe12801/music-mp3-api:1.3.1
+#   Docker Hub   joe1280/music-mp3-api:1.3.1
+#   阿里云 ACR    crpi-wv2uaegt8g2y0g3c.cn-guangzhou.personal.cr.aliyuncs.com/joeloveqt-project/music-mp3-api:1.3.1   ← 国内更快
 docker run -d --name music-api -p 127.0.0.1:8000:8000 \
   -e MUSIC_API_KEY=<你的 API Key> \
   -v mp3-cache:/app/data/cache \
   -v mp3-lyrics:/app/data/lyrics \
-  ghcr.io/joe12801/music-mp3-api:1.3.0
+  ghcr.io/joe12801/music-mp3-api:1.3.1
 
 # 或用仓库自带的编排文件（自动读取同目录 .env）
 cp .env.example .env && docker compose up -d
@@ -138,8 +138,8 @@ cp .env.example .env && docker compose up -d
 docker build -t music-mp3-api:local .
 
 # 国内服务器建议改拉阿里云镜像（与 GHCR / Docker Hub 内容一致）
-docker pull crpi-wv2uaegt8g2y0g3c.cn-guangzhou.personal.cr.aliyuncs.com/joeloveqt-project/music-mp3-api:1.3.0
-docker pull joe1280/music-mp3-api:1.3.0
+docker pull crpi-wv2uaegt8g2y0g3c.cn-guangzhou.personal.cr.aliyuncs.com/joeloveqt-project/music-mp3-api:1.3.1
+docker pull joe1280/music-mp3-api:1.3.1
 ```
 
 > 容器内必须 `MUSIC_HOST=0.0.0.0`（镜像已设好），否则端口映射访问不到；用 `--env-file .env` 时确认 `.env` 里的 `MUSIC_HOST` 不是 `127.0.0.1`。镜像以 UID 10001 运行，bind mount 宿主目录需先 `chown -R 10001:10001 ./data`；`.dockerignore` 白名单确保 `.env`、cookies、`*.log`、缓存音频不会进入镜像。
@@ -180,8 +180,9 @@ docker pull joe1280/music-mp3-api:1.3.0
 | `MUSIC_VIDEO_MAX_FILE_MB` | `2048` | 单个视频上限（MB），`0` = 不限制 |
 | `MUSIC_VIDEO_MAX_HEIGHT` | `1080` | 可请求的最高清晰度 |
 | `MUSIC_VIDEO_DEFAULT_HEIGHT` | `720` | 不传 `height` 时的默认清晰度（网页播放器默认项） |
-| `MUSIC_VIDEO_MAX_DURATION_SEC` | `3600` | 拒绝超过该时长的视频，`0` = 不限制 |
+| `MUSIC_VIDEO_MAX_DURATION_SEC` | `21600` | 拒绝超过该时长的视频（默认 6 小时），`0` = 不限制 |
 | `MUSIC_VIDEO_MAX_CONCURRENT` | `1` | 同时进行的视频下载数，视频体积大，默认只跑一个 |
+| `MUSIC_VIDEO_BG_RATELIMIT` | `4M` | 后台预缓存限速（`4M` / `500K` / `0` 不限）：点开视频即入队，关掉页面也会慢慢下完 |
 
 > 上表是软件默认值。需要大容量缓存时可在 `.env` 里调大，例如 `MUSIC_MAX_CACHE_MB=1024000`（1000 × 1024 MB = 1000 GB）、`MUSIC_CACHE_TTL_DAYS=0`（0 = 不做 TTL 过期清理，缓存永久保留）；视频同理用 `MUSIC_VIDEO_MAX_CACHE_MB` / `MUSIC_VIDEO_CACHE_TTL_DAYS` 单独设置。改完需重启服务生效，`/api/cache` 的 `limit_mb` 与 `ttl_seconds` 会显示新值。即使关闭 TTL，缓存仍受 LRU 容量上限约束：超过上限时按最近使用时间淘汰最旧文件，不会无限增长。
 
@@ -281,7 +282,9 @@ curl -o out.mp4 "http://127.0.0.1:8000/api/jobs/$VJOB/download"
 
 - **清晰度**：`height` 是"上限"而不是精确值，`720` 会取不超过 720p 的最佳格式；不传则用 `MUSIC_VIDEO_DEFAULT_HEIGHT`（默认 720）。候选按 `h264+m4a` → `mp4` → 任意流排序，保证 iPhone / Android / 电视盒都能硬解。
 - **FastStart**：下载完成后用 ffmpeg 做一次 `-c copy -movflags +faststart`，moov 前置（实测 `moov` 位于文件第 36 字节），浏览器可以边下边播、随意拖动，不用等整段加载。
-- **缓存**：默认 100 GB（`MUSIC_VIDEO_MAX_CACHE_MB`）、永不过期（`MUSIC_VIDEO_CACHE_TTL_DAYS=0`）、单文件 2 GB（`MUSIC_VIDEO_MAX_FILE_MB`）、最长 1 小时（`MUSIC_VIDEO_MAX_DURATION_SEC`）。视频下载默认只跑 1 个并发，避免打满带宽影响音频。
+- **缓存**：默认 100 GB（`MUSIC_VIDEO_MAX_CACHE_MB`）、永不过期（`MUSIC_VIDEO_CACHE_TTL_DAYS=0`）、单文件 2 GB（`MUSIC_VIDEO_MAX_FILE_MB`）、最长 6 小时（`MUSIC_VIDEO_MAX_DURATION_SEC`，设 `0` 则完全不限）。视频下载默认只跑 1 个并发，避免打满带宽影响音频。
+- **点开就缓存、关掉也下完**：演示页一打开视频弹窗就把缓存任务丢给服务端（`POST /api/video/jobs` + `"background": true`），按 `MUSIC_VIDEO_BG_RATELIMIT`（默认 4 MB/s）限速慢跑，不抢正在播放的带宽；关弹窗、关页面都不影响，浏览器把任务记在 `localStorage`，刷新后自动接着显示进度，右下角有「后台缓存中」浮层。下次点同一个清晰度直接命中本地文件秒播。
+- **为什么默认限时长**：视频必须整段下载完才能播放，误点一个 10 小时直播回放会长时间占住带宽（默认只跑 1 个并发）和磁盘，所以默认给 6 小时的安全值——这是"提前失败"的保护，跟画质无关。想完全放开就设 `MUSIC_VIDEO_MAX_DURATION_SEC=0`，此时改由体积上限（`MUSIC_VIDEO_MAX_FILE_MB`）兜底，并且是**下载途中**就中断，不会把几十 GB 拉完才发现超限。
 - **接到别处**：`/api/video/info` 里的 `video_url` / `download_url` 就是可直接播放的地址，用 `?api_key=` 带上密钥即可（播放器无法自定义请求头）。演示页的「视频」弹窗里有「复制直链」，复制出来就是带密钥的完整 URL。
 - **示例**：在 VLC 里「打开网络串流」粘贴
   `https://mp3.example.com/api/video?video_id=dQw4w9WgXcQ&height=720&api_key=YOUR_KEY`
@@ -624,7 +627,7 @@ music-mp3-api/
 │   ├── export_chrome_cookies_hybrid.py
 │   ├── renew_cert.example.cmd         # Windows（lego）证书续期模板
 │   └── renew_cert.example.sh          # Linux（certbot）证书续期模板
-├── tests/               # 离线单元测试（91 项，全部 mock 网络）
+├── tests/               # 离线单元测试（93 项，全部 mock 网络）
 ├── .github/workflows/ci.yml          # GitHub Actions：Ubuntu/Windows × py3.10/3.12 跑 pytest
 ├── .github/workflows/docker.yml      # GitHub Actions：镜像冒烟 + amd64/arm64 发布
 ├── data/cache/          # 音频缓存（已 gitignore）

@@ -71,23 +71,32 @@ class JobManager:
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
 
-    def submit(self, target: Target, bitrate: int) -> Job:
+    def submit(
+        self, target: Target, bitrate: int, extra: dict | None = None
+    ) -> Job:
+        """extra 会作为额外关键字参数透给 worker，并原样记进 params。
+
+        视频用它传 ``ratelimit``（后台预缓存限速）；音频不传，行为完全不变。
+        """
         self.prune()
+        params = {
+            "kind": target.kind,
+            "type": self.kind,
+            "value": target.display,
+            "video_id": target.video_id,
+            self._param_key: bitrate,
+        }
+        if extra:
+            params.update(extra)
         job = Job(
             id=uuid.uuid4().hex,
             status="queued",
-            params={
-                "kind": target.kind,
-                "type": self.kind,
-                "value": target.display,
-                "video_id": target.video_id,
-                self._param_key: bitrate,
-            },
+            params=params,
             created_at=time.time(),
         )
         with self._lock:
             self._jobs[job.id] = job
-        self._executor.submit(self._run, job.id, target, bitrate)
+        self._executor.submit(self._run, job.id, target, bitrate, extra)
         return job
 
     def _update(self, job_id: str, **changes) -> None:
@@ -98,13 +107,18 @@ class JobManager:
             for key, value in changes.items():
                 setattr(job, key, value)
 
-    def _run(self, job_id: str, target: Target, bitrate: int) -> None:
+    def _run(
+        self, job_id: str, target: Target, bitrate: int, extra: dict | None = None
+    ) -> None:
         def on_progress(pct: float, message: str) -> None:
             self._update(job_id, progress=pct, message=message)
 
         self._update(job_id, status="running", message="开始处理", progress=0.0)
         try:
-            result = self._worker(target, bitrate, on_progress)
+            if extra:
+                result = self._worker(target, bitrate, on_progress, **extra)
+            else:
+                result = self._worker(target, bitrate, on_progress)
             payload = result.as_dict()
             payload["type"] = self.kind
             vid = result.meta.get("id")

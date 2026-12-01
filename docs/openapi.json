@@ -3,7 +3,7 @@
   "info": {
     "title": "Music MP3 API",
     "description": "基于 yt-dlp + ffmpeg 的音乐音频与视频接口：搜索 / 解析 / 下载 / 提取 MP3 / 视频缓存 / 同步歌词 / 本地缓存。",
-    "version": "1.3.0"
+    "version": "1.3.1"
   },
   "paths": {
     "/api/health": {
@@ -1815,6 +1815,12 @@
             ],
             "title": "Height",
             "description": "清晰度上限：360 / 480 / 720 / 1080"
+          },
+          "background": {
+            "type": "boolean",
+            "title": "Background",
+            "description": "后台预缓存：按 MUSIC_VIDEO_BG_RATELIMIT 限速慢跑，关掉页面也会继续下完",
+            "default": false
           }
         },
         "type": "object",

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 import app.main as main
 from app.cache import CacheEntry
-from app.video import VideoResult, normalize_height, video_format_selector
+from app.video import VideoResult, parse_rate, normalize_height, video_format_selector
 
 VID = "dQw4w9WgXcQ"
 FAKE_INFO = {
@@ -49,7 +49,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(
         main.video_downloader,
         "get_video",
-        lambda target, height=None, cb=None: replace(result, height=height or 720),
+        lambda target, height=None, cb=None, ratelimit=None: replace(
+            result, height=height or 720
+        ),
     )
     monkeypatch.setattr(main, "probe", lambda target, settings: dict(FAKE_INFO))
     return TestClient(main.app)
@@ -173,3 +175,29 @@ def test_normalize_height():
     assert normalize_height(480, settings) == 480
     assert normalize_height(1, settings) == 144
     assert normalize_height(99999, settings) == 2160
+
+
+def test_parse_rate():
+    assert parse_rate("4M") == 4 * 1024 * 1024
+    assert parse_rate("500K") == 500 * 1024
+    assert parse_rate("1G") == 1024 ** 3
+    assert parse_rate("0") == 0
+    assert parse_rate("") == 0
+    assert parse_rate(None) == 0
+    assert parse_rate("off") == 0
+    assert parse_rate("abc") == 0
+
+
+def test_background_job_carries_ratelimit(client):
+    """后台预缓存任务要带上限速参数，普通任务不带。"""
+    bg = client.post("/api/video/jobs", json={"video_id": VID, "height": 360, "background": True})
+    assert bg.status_code == 202
+    params = bg.json()["params"]
+    assert params["type"] == "video"
+    assert params["height"] == 360
+    assert parse_rate(main.settings.video_bg_ratelimit) > 0
+    assert params.get("ratelimit") == parse_rate(main.settings.video_bg_ratelimit)
+
+    plain = client.post("/api/video/jobs", json={"video_id": VID, "height": 360})
+    assert plain.status_code == 202
+    assert "ratelimit" not in plain.json()["params"]
